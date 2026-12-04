@@ -1483,8 +1483,8 @@
       if (!copied) throw new Error("Clipboard tidak tersedia.");
       toast("success", "Kode disalin", "Buka Extensions > Apps Script, tempel kode, lalu Deploy sebagai Web app.");
     } catch (error) {
-      console.error("[SheetFlow] gagal menyalin script:", error);
-      toast("error", "Gagal menyalin", "Buka apps-script/Code.gs di repo, lalu salin manual.");
+      console.warn("[SheetFlow] gagal menyalin script:", error);
+      toast("error", "Salin manual", "Klik tombol Lihat kode, lalu salin semua isinya (Ctrl+A, Ctrl+C).");
     }
   }
 
