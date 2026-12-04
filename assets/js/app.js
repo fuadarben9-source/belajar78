@@ -1,0 +1,1258 @@
+/* ==========================================================================
+   SheetFlow — app logic
+   Google Sheets (published CSV) → dashboard, plus Apps Script write support.
+   ========================================================================== */
+(() => {
+  "use strict";
+
+  /* ------------------------------------------------------------------ */
+  /* Constants & helpers                                                 */
+  /* ------------------------------------------------------------------ */
+
+  const CFG_KEY = "sheetflow.config.v1";
+  const THEME_KEY = "sheetflow.theme";
+  const PER_PAGE = 8;
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }[ch]));
+
+  const escapeAttr = (value) => escapeHtml(value).replace(/`/g, "&#96;");
+
+  const reduceMotion = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const isNum = (value) => {
+    if (value === null || value === undefined || value === "") return false;
+    return /^-?\d+([.,]\d+)?$/.test(String(value).trim());
+  };
+
+  const toNumber = (value) => {
+    let text = String(value).trim().replace(/\s/g, "");
+    if (text.includes(",") && text.includes(".")) {
+      text = text.replace(/\./g, "").replace(",", ".");
+    } else if (text.includes(",")) {
+      text = text.replace(",", ".");
+    }
+    return Number(text);
+  };
+
+  const round = (value, decimals = 1) =>
+    Number.isFinite(value) ? value.toFixed(decimals).replace(/\.0+$/, "") : "—";
+
+  const compactNumber = (value) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return String(value);
+    return new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 }).format(n);
+  };
+
+  const initials = (name) =>
+    String(name)
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part.charAt(0))
+      .join("")
+      .toUpperCase() || "?";
+
+  const AVATAR_GRADIENTS = [
+    "linear-gradient(135deg,#7b6cff,#a58bff)",
+    "linear-gradient(135deg,#12b8a8,#4be0c8)",
+    "linear-gradient(135deg,#ff7ac6,#ff9a8b)",
+    "linear-gradient(135deg,#f0a12c,#f5c94c)",
+    "linear-gradient(135deg,#4a8dff,#7ab8ff)",
+    "linear-gradient(135deg,#8f5cf6,#c58bff)",
+  ];
+
+  const avatarGradient = (value) => {
+    let hash = 0;
+    for (const ch of String(value)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length];
+  };
+
+  const relativeTime = (timestamp) => {
+    if (!timestamp) return "—";
+    const diff = Math.max(0, Date.now() - timestamp);
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return "Baru saja";
+    if (mins < 60) return `${mins} menit lalu`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours} jam lalu`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `${days} hari lalu`;
+    return new Date(timestamp).toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* Icons                                                               */
+  /* ------------------------------------------------------------------ */
+
+  const ICON = {
+    rows: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>',
+    cols: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3z"/><path d="M9 4v16M15 4v16"/></svg>',
+    avg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h16"/><path d="M8 15l3-4 3 2 4-6"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* Demo data                                                           */
+  /* ------------------------------------------------------------------ */
+
+  const DEMO_HEADERS = ["Nama", "Divisi", "Email", "Kehadiran", "Skor", "Bergabung"];
+
+  const DEMO_ROWS = [
+    ["Alya Ramadhani", "Desain", "alya.r@example.com", "Hadir", 96, "2025-02-14"],
+    ["Bima Pratama", "Teknik", "bima.p@example.com", "Hadir", 91, "2025-03-02"],
+    ["Citra Nuraini", "Pemasaran", "citra.n@example.com", "Hadir", 88, "2025-03-18"],
+    ["Dimas Saputra", "Produk", "dimas.s@example.com", "Izin", 84, "2025-04-01"],
+    ["Eka Lestari", "Data", "eka.l@example.com", "Hadir", 93, "2025-04-12"],
+    ["Farhan Akbar", "Teknik", "farhan.a@example.com", "Hadir", 79, "2025-05-06"],
+    ["Gita Maharani", "Desain", "gita.m@example.com", "Sakit", 74, "2025-05-21"],
+    ["Hendra Wijaya", "Operasional", "hendra.w@example.com", "Hadir", 87, "2025-06-03"],
+    ["Intan Permata", "Pemasaran", "intan.p@example.com", "Hadir", 90, "2025-06-19"],
+    ["Joko Susilo", "Produk", "joko.s@example.com", "Izin", 68, "2025-07-02"],
+    ["Kirana Dewi", "Data", "kirana.d@example.com", "Hadir", 95, "2025-07-15"],
+    ["Lukman Hakim", "Teknik", "lukman.h@example.com", "Hadir", 82, "2025-08-04"],
+    ["Maya Anggraini", "Desain", "maya.a@example.com", "Hadir", 89, "2025-08-22"],
+    ["Naufal Rizky", "Operasional", "naufal.r@example.com", "Sakit", 71, "2025-09-01"],
+    ["Olivia Tan", "Pemasaran", "olivia.t@example.com", "Hadir", 92, "2025-09-17"],
+    ["Putra Aditya", "Produk", "putra.a@example.com", "Hadir", 86, "2025-10-05"],
+    ["Qori Amalia", "Data", "qori.a@example.com", "Izin", 77, "2025-10-20"],
+    ["Rafi Kurnia", "Teknik", "rafi.k@example.com", "Hadir", 94, "2025-11-03"],
+    ["Sinta Wulandari", "Desain", "sinta.w@example.com", "Hadir", 88, "2025-11-19"],
+    ["Tegar Firmansyah", "Operasional", "tegar.f@example.com", "Hadir", 80, "2025-12-02"],
+    ["Uma Safitri", "Pemasaran", "uma.s@example.com", "Hadir", 91, "2026-01-08"],
+    ["Vino Alfarizi", "Produk", "vino.a@example.com", "Izin", 73, "2026-01-22"],
+    ["Wulan Sari", "Data", "wulan.s@example.com", "Hadir", 97, "2026-02-10"],
+    ["Yoga Pratama", "Teknik", "yoga.p@example.com", "Hadir", 85, "2026-02-27"],
+  ];
+
+  /* ------------------------------------------------------------------ */
+  /* State                                                               */
+  /* ------------------------------------------------------------------ */
+
+  const state = {
+    headers: [],
+    rows: [],
+    numeric: new Set(),
+    avatarCol: null,
+    categoryCol: null,
+    query: "",
+    sortKey: null,
+    sortDir: 1,
+    page: 1,
+    mode: "demo",
+    lastSync: null,
+    loading: false,
+    cfg: { sheet: "", tab: "", script: "" },
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* Config & endpoints                                                  */
+  /* ------------------------------------------------------------------ */
+
+  function loadConfig() {
+    try {
+      const raw = localStorage.getItem(CFG_KEY);
+      if (!raw) return { sheet: "", tab: "", script: "" };
+      const parsed = JSON.parse(raw);
+      return {
+        sheet: String(parsed.sheet || ""),
+        tab: String(parsed.tab || ""),
+        script: String(parsed.script || ""),
+      };
+    } catch {
+      return { sheet: "", tab: "", script: "" };
+    }
+  }
+
+  function saveConfig(cfg) {
+    state.cfg = cfg;
+    try {
+      if (!cfg.sheet.trim() && !cfg.script.trim()) localStorage.removeItem(CFG_KEY);
+      else localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+    } catch {
+      /* storage can be unavailable — ignore */
+    }
+  }
+
+  function gvizUrl(id, tab) {
+    const base = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv`;
+    return tab ? `${base}&sheet=${encodeURIComponent(tab)}` : base;
+  }
+
+  function buildPlan(cfg) {
+    if (cfg.script.trim()) {
+      const script = cfg.script.trim().replace(/\/+$/, "");
+      return {
+        mode: "script",
+        readUrl: `${script}${script.includes("?") ? "&" : "?"}action=read`,
+        writeUrl: script,
+      };
+    }
+
+    const raw = cfg.sheet.trim();
+    if (!raw) return { mode: "demo" };
+
+    if (/^https?:\/\//i.test(raw)) {
+      if (/output=csv/i.test(raw)) return { mode: "csv", readUrl: raw };
+
+      const published = raw.match(/\/spreadsheets\/d\/e\/([\w-]+)/);
+      if (published) {
+        return {
+          mode: "csv",
+          readUrl: `https://docs.google.com/spreadsheets/d/e/${published[1]}/pub?output=csv&single=true`,
+        };
+      }
+
+      const standard = raw.match(/\/spreadsheets\/d\/([\w-]{20,})/);
+      if (standard) return { mode: "csv", readUrl: gvizUrl(standard[1], cfg.tab.trim()) };
+
+      return { mode: "invalid" };
+    }
+
+    if (/^[\w-]{20,}$/.test(raw)) {
+      return { mode: "csv", readUrl: gvizUrl(raw, cfg.tab.trim()) };
+    }
+
+    return { mode: "invalid" };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* CSV parsing & fetching                                              */
+  /* ------------------------------------------------------------------ */
+
+  function parseCSV(text) {
+    const rows = [];
+    let row = [];
+    let field = "";
+    let quoted = false;
+
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+
+      if (quoted) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            field += '"';
+            i += 1;
+          } else {
+            quoted = false;
+          }
+        } else {
+          field += ch;
+        }
+        continue;
+      }
+
+      if (ch === '"') quoted = true;
+      else if (ch === ",") {
+        row.push(field);
+        field = "";
+      } else if (ch === "\r") {
+        /* skip */
+      } else if (ch === "\n") {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+      } else {
+        field += ch;
+      }
+    }
+
+    if (field.length || row.length) {
+      row.push(field);
+      rows.push(row);
+    }
+
+    return rows.filter((cells) => cells.some((cell) => String(cell).trim() !== ""));
+  }
+
+  async function fetchText(url, options = {}, timeout = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal, redirect: "follow" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.text();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Data normalisation                                                  */
+  /* ------------------------------------------------------------------ */
+
+  function makeUniqueHeaders(rawHeaders, width) {
+    const count = new Map();
+    const headers = [];
+    for (let i = 0; i < width; i += 1) {
+      let name = String(rawHeaders[i] ?? "").trim() || `Kolom ${i + 1}`;
+      if (count.has(name)) {
+        const next = count.get(name) + 1;
+        count.set(name, next);
+        name = `${name} (${next})`;
+      } else {
+        count.set(name, 1);
+      }
+      headers.push(name);
+    }
+    return headers;
+  }
+
+  const NUMERIC_HEADER = /skor|nilai|score|jumlah|total|harga|price|omzet|gaji|umur|usia|qty|kuantitas|stok|poin|rating/i;
+  const NAME_HEADER = /nama|name|anggota|peserta|karyawan|member|siswa|pelanggan/i;
+  const CATEGORY_HEADER = /divisi|kategori|departemen|tim|team|jabatan|role|status|kehadiran|kota|lokasi|kecamatan|provinsi/i;
+  const CHIP_HEADER = /status|kehadiran|kondisi|kategori|divisi|prioritas|role|jabatan|tim|departemen|tingkat|level/i;
+
+  const STATUS_TONE = {
+    hadir: "ok", aktif: "ok", selesai: "ok", lunas: "ok", ya: "ok", sukses: "ok",
+    approved: "ok", disetujui: "ok", valid: "ok", online: "ok",
+    izin: "warn", pending: "warn", proses: "warn", menunggu: "warn", revisi: "warn",
+    draft: "warn", cuti: "warn", offline: "warn",
+    sakit: "bad", batal: "bad", gagal: "bad", tidak: "bad", ditolak: "bad",
+    rejected: "bad", telat: "bad", expired: "bad", nonaktif: "bad",
+  };
+
+  function applyData(rawHeaders, rawRows) {
+    const maxWidth = Math.max(
+      rawHeaders.length,
+      ...rawRows.map((cells) => cells.length),
+      0
+    );
+
+    /* Drop columns that have no header AND no data (Google Sheets often
+       exports trailing formatted-but-empty columns). */
+    const keptIndexes = [];
+    for (let index = 0; index < maxWidth; index += 1) {
+      const headerEmpty = String(rawHeaders[index] ?? "").trim() === "";
+      const hasData = rawRows.some((cells) => String(cells[index] ?? "").trim() !== "");
+      if (headerEmpty && !hasData) continue;
+      keptIndexes.push(index);
+    }
+
+    const headers = makeUniqueHeaders(
+      keptIndexes.map((index) => rawHeaders[index]),
+      keptIndexes.length
+    );
+
+    const rows = rawRows.map((cells) => {
+      const record = {};
+      headers.forEach((header, position) => {
+        record[header] = String(cells[keptIndexes[position]] ?? "").trim();
+      });
+      return record;
+    });
+
+    state.headers = headers;
+    state.rows = rows;
+
+    state.numeric = new Set(
+      headers.filter((header) => {
+        const values = rows.map((row) => row[header]).filter((value) => value !== "");
+        if (!values.length) return false;
+        const numericCount = values.filter(isNum).length;
+        return numericCount / values.length >= 0.6 || NUMERIC_HEADER.test(header);
+      })
+    );
+
+    const textCols = headers.filter((header) => !state.numeric.has(header));
+    state.avatarCol =
+      textCols.find((header) => NAME_HEADER.test(header)) || textCols[0] || headers[0] || null;
+    state.categoryCol =
+      textCols.find((header) => header !== state.avatarCol && CATEGORY_HEADER.test(header)) ||
+      textCols.find((header) => header !== state.avatarCol) ||
+      headers[0] ||
+      null;
+
+    state.page = 1;
+    state.sortKey = null;
+    state.sortDir = 1;
+
+    renderAll();
+  }
+
+  function loadDemo({ silent = true } = {}) {
+    state.mode = "demo";
+    state.lastSync = null;
+    applyData(DEMO_HEADERS, DEMO_ROWS);
+    updateConnection();
+    if (!silent) {
+      toast("info", "Mode demo aktif", "Tempel link spreadsheet-mu untuk memakai data asli.");
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Rendering — stats                                                    */
+  /* ------------------------------------------------------------------ */
+
+  function averageOf(header) {
+    const values = state.rows.map((row) => row[header]).filter(isNum).map(toNumber);
+    if (!values.length) return null;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  }
+
+  function renderStats() {
+    const grid = $("#statsGrid");
+    if (!grid) return;
+
+    const total = state.rows.length;
+    const columns = state.headers.length;
+    const numericCol = state.headers.find((header) => state.numeric.has(header));
+    const avg = numericCol ? averageOf(numericCol) : null;
+    const uniqueValues = state.categoryCol
+      ? new Set(state.rows.map((row) => row[state.categoryCol]).filter(Boolean)).size
+      : 0;
+
+    const cards = [
+      {
+        icon: ICON.rows,
+        color: "var(--brand)",
+        tag: "Baris",
+        value: compactNumber(total),
+        raw: total,
+        label: "Total data",
+      },
+      {
+        icon: ICON.cols,
+        color: "var(--brand-2)",
+        tag: "Kolom",
+        value: compactNumber(columns),
+        raw: columns,
+        label: "Jumlah kolom",
+      },
+      {
+        icon: ICON.avg,
+        color: "var(--brand-3)",
+        tag: avg !== null ? "Rata-rata" : "Kategori",
+        value: avg !== null ? round(avg, 1) : compactNumber(uniqueValues),
+        raw: avg !== null ? avg : uniqueValues,
+        decimals: avg !== null ? 1 : 0,
+        label: avg !== null && numericCol ? numericCol : state.categoryCol || "Nilai unik",
+      },
+      {
+        icon: ICON.clock,
+        color: "var(--ok)",
+        tag: state.mode === "demo" ? "Demo" : "Sinkron",
+        value: state.lastSync ? relativeTime(state.lastSync).replace(" lalu", "") : "Demo",
+        label: state.lastSync ? "Terakhir sinkron" : "Belum terhubung",
+        plain: true,
+      },
+    ];
+
+    grid.innerHTML = cards
+      .map(
+        (card) => `
+        <article class="stat-card" style="--stat-color:${card.color}">
+          <div class="stat-top">
+            <span class="stat-icon" aria-hidden="true">${card.icon}</span>
+            <span class="stat-tag">${escapeHtml(card.tag)}</span>
+          </div>
+          <div class="stat-value" ${card.plain ? "" : `data-count="${card.raw}" data-decimals="${card.decimals || 0}"`}>${escapeHtml(card.value)}</div>
+          <div class="stat-label" title="${escapeAttr(card.label)}">${escapeHtml(card.label)}</div>
+        </article>`
+      )
+      .join("");
+
+    if (!reduceMotion()) {
+      $$(".stat-value[data-count]", grid).forEach((el) => {
+        const target = Number(el.dataset.count);
+        const decimals = Number(el.dataset.decimals) || 0;
+        if (!Number.isFinite(target)) return;
+        animateValue(el, target, decimals);
+      });
+    }
+  }
+
+  function animateValue(el, target, decimals) {
+    const duration = 750;
+    const start = performance.now();
+    const from = 0;
+
+    const frame = (now) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const value = from + (target - from) * eased;
+      el.textContent = decimals
+        ? Number(value).toFixed(1).replace(/\.0$/, "")
+        : compactNumber(Math.round(value));
+      if (progress < 1) requestAnimationFrame(frame);
+    };
+
+    requestAnimationFrame(frame);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Rendering — chart                                                   */
+  /* ------------------------------------------------------------------ */
+
+  function countBy(header) {
+    const counts = new Map();
+    state.rows.forEach((row) => {
+      const value = row[header];
+      if (!value) return;
+      counts.set(value, (counts.get(value) || 0) + 1);
+    });
+    return counts;
+  }
+
+  function renderChart() {
+    const container = $("#chartBars");
+    const title = $("#chartTitle");
+    const sub = $("#chartSub");
+    if (!container || !title || !sub) return;
+
+    const column = state.categoryCol;
+
+    if (!column || !state.rows.length) {
+      title.textContent = "Distribusi";
+      sub.textContent = "belum ada data";
+      container.innerHTML = '<div class="chart-empty">Belum ada data untuk divisualisasikan.</div>';
+      return;
+    }
+
+    const counts = countBy(column);
+    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    const top = entries.slice(0, 5);
+    const max = top.length ? top[0][1] : 1;
+
+    title.textContent = `Distribusi ${column}`;
+    sub.textContent = `${counts.size} nilai unik`;
+
+    if (!top.length) {
+      container.innerHTML = '<div class="chart-empty">Kolom ini masih kosong.</div>';
+      return;
+    }
+
+    container.innerHTML = top
+      .map(([label, count], index) => {
+        const pct = Math.max(4, Math.round((count / max) * 100));
+        const colors = [
+          "linear-gradient(90deg,#6d5efc,#9d85ff)",
+          "linear-gradient(90deg,#13c2b4,#5fe3d2)",
+          "linear-gradient(90deg,#ff7ac6,#ffa4d6)",
+          "linear-gradient(90deg,#f0a12c,#f7cf74)",
+          "linear-gradient(90deg,#4a8dff,#83bdff)",
+        ];
+        return `
+          <div class="chart-item">
+            <div class="chart-label">
+              <span title="${escapeAttr(label)}">${escapeHtml(label)}</span>
+              <span class="chart-val">${count}</span>
+            </div>
+            <div class="chart-track">
+              <span class="chart-fill" data-pct="${pct}" style="--bar-color:${colors[index % colors.length]}"></span>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    requestAnimationFrame(() => {
+      $$(".chart-fill", container).forEach((bar) => {
+        bar.style.width = `${bar.dataset.pct}%`;
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Rendering — table                                                   */
+  /* ------------------------------------------------------------------ */
+
+  function filteredRows() {
+    const query = state.query.trim().toLowerCase();
+    let rows = state.rows;
+
+    if (query) {
+      rows = rows.filter((row) =>
+        state.headers.some((header) => String(row[header]).toLowerCase().includes(query))
+      );
+    }
+
+    if (state.sortKey) {
+      const key = state.sortKey;
+      const dir = state.sortDir;
+      const numeric = state.numeric.has(key);
+      rows = rows.slice().sort((a, b) => {
+        if (numeric) return ((toNumber(a[key]) || 0) - (toNumber(b[key]) || 0)) * dir;
+        return String(a[key]).localeCompare(String(b[key]), "id", { numeric: true }) * dir;
+      });
+    }
+
+    return rows;
+  }
+
+  function toneFor(header, value) {
+    if (STATUS_TONE[String(value).toLowerCase()]) return STATUS_TONE[String(value).toLowerCase()];
+    if (CHIP_HEADER.test(header)) return "neutral";
+    return null;
+  }
+
+  function renderTable() {
+    const thead = $("#tableHead");
+    const tbody = $("#tableBody");
+    const stateEl = $("#tableState");
+    if (!thead || !tbody || !stateEl) return;
+
+    if (state.loading) {
+      stateEl.hidden = false;
+      stateEl.innerHTML = `
+        <div class="state-inner">
+          <div class="skeleton" style="height:14px;width:180px;margin:0 auto 12px"></div>
+          <div class="skeleton" style="height:14px;width:240px;margin:0 auto 12px"></div>
+          <div class="skeleton" style="height:14px;width:140px;margin:0 auto"></div>
+          <p style="margin-top:16px">Memuat data dari Google Sheets…</p>
+        </div>`;
+      return;
+    }
+
+    if (!state.headers.length) {
+      thead.innerHTML = "";
+      tbody.innerHTML = "";
+      stateEl.hidden = false;
+      stateEl.innerHTML = `
+        <div class="state-inner">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h18v16H3z"/><path d="M3 9h18M9 4v16"/></svg>
+          <strong>Belum ada data</strong>
+          <p>Hubungkan spreadsheet untuk mulai menampilkan data di sini.</p>
+        </div>`;
+      $("#rowCount").textContent = "0 baris";
+      $("#footInfo").textContent = "Menampilkan 0 data";
+      $("#pageInfo").textContent = "1 / 1";
+      $("#prevPage").disabled = true;
+      $("#nextPage").disabled = true;
+      return;
+    }
+
+    const rows = filteredRows();
+    const totalPages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+    state.page = Math.min(state.page, totalPages);
+    const start = (state.page - 1) * PER_PAGE;
+    const pageRows = rows.slice(start, start + PER_PAGE);
+
+    /* header */
+    thead.innerHTML = `<tr>${state.headers
+      .map((header) => {
+        const active = state.sortKey === header;
+        const indicator = active ? (state.sortDir === 1 ? "▲" : "▼") : "↕";
+        return `<th scope="col" data-col="${escapeAttr(header)}" ${active ? `data-sort="${state.sortDir}"` : ""} tabindex="0" role="button" aria-label="Urutkan berdasarkan ${escapeAttr(header)}">
+          <span class="th-inner">${escapeHtml(header)}<span class="sort-ind" aria-hidden="true">${indicator}</span></span>
+        </th>`;
+      })
+      .join("")}</tr>`;
+
+    /* body */
+    if (!pageRows.length) {
+      tbody.innerHTML = "";
+      stateEl.hidden = false;
+      stateEl.innerHTML = `
+        <div class="state-inner">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+          <strong>Tidak ditemukan</strong>
+          <p>Coba kata kunci lain atau hapus filter pencarian.</p>
+        </div>`;
+    } else {
+      stateEl.hidden = true;
+      tbody.innerHTML = pageRows
+        .map(
+          (row) => `<tr>${state.headers
+            .map((header) => {
+              const value = row[header];
+              const numeric = state.numeric.has(header);
+              const cls = numeric ? ' class="is-num"' : "";
+
+              if (header === state.avatarCol && value) {
+                return `<td${cls}><span class="cell-person"><span class="cell-ava" style="background:${avatarGradient(value)}">${escapeHtml(initials(value))}</span>${escapeHtml(value)}</span></td>`;
+              }
+
+              const tone = toneFor(header, value);
+              if (tone) {
+                const toneClass = tone === "neutral" ? "badge-neutral" : `badge-${tone}`;
+                return `<td${cls}><span class="chip ${toneClass}">${escapeHtml(value)}</span></td>`;
+              }
+
+              if (numeric) {
+                return `<td class="is-num"><span class="cell-num">${escapeHtml(value || "—")}</span></td>`;
+              }
+
+              return `<td${cls} title="${escapeAttr(value)}">${escapeHtml(value)}</td>`;
+            })
+            .join("")}</tr>`
+        )
+        .join("");
+    }
+
+    /* footer */
+    const shownFrom = rows.length ? start + 1 : 0;
+    const shownTo = Math.min(start + PER_PAGE, rows.length);
+    $("#rowCount").textContent = `${compactNumber(state.rows.length)} baris`;
+    $("#footInfo").textContent = queryActive()
+      ? `Menampilkan ${shownFrom}–${shownTo} dari ${compactNumber(rows.length)} hasil filter`
+      : `Menampilkan ${shownFrom}–${shownTo} dari ${compactNumber(rows.length)} data`;
+    $("#pageInfo").textContent = `${state.page} / ${totalPages}`;
+    $("#prevPage").disabled = state.page <= 1;
+    $("#nextPage").disabled = state.page >= totalPages;
+  }
+
+  const queryActive = () => state.query.trim().length > 0;
+
+  /* ------------------------------------------------------------------ */
+  /* Rendering — connection                                             */
+  /* ------------------------------------------------------------------ */
+
+  function updateConnection() {
+    const status = $("#connStatus");
+    const modeEl = $("#connMode");
+    const sourceEl = $("#connSource");
+    const syncedEl = $("#connSynced");
+    const descEl = $("#connDesc");
+    const banner = $("#demoBanner");
+    if (!status) return;
+
+    const labels = {
+      demo: "Demo",
+      csv: "Terhubung",
+      script: "Terhubung",
+      invalid: "Tidak valid",
+      error: "Gagal",
+    };
+
+    status.dataset.state = state.mode;
+    status.innerHTML = `<span class="dot"></span> ${labels[state.mode] || "Demo"}`;
+
+    const modeText = {
+      demo: "Data demo",
+      csv: "Google Sheets · CSV",
+      script: "Apps Script",
+      invalid: "URL tidak dikenali",
+      error: "Koneksi gagal",
+    };
+
+    modeEl.textContent = modeText[state.mode] || "Data demo";
+    sourceEl.textContent = state.mode === "demo" || state.mode === "invalid"
+      ? "Data contoh bawaan"
+      : state.cfg.sheet || state.cfg.script || "—";
+    sourceEl.title = sourceEl.textContent;
+    syncedEl.textContent = state.lastSync ? relativeTime(state.lastSync) : "—";
+
+    if (state.mode === "demo") {
+      descEl.textContent = "Belum ada spreadsheet terhubung. Data yang tampil adalah contoh, tambah data hanya tersimpan sementara.";
+    } else if (state.mode === "error") {
+      descEl.textContent = "Gagal memuat data. Pastikan sheet sudah dipublikasikan ke web (CSV) dan URL-nya benar.";
+    } else if (state.mode === "invalid") {
+      descEl.textContent = "URL spreadsheet tidak dikenali. Tempel link lengkap dari Google Sheets atau ID-nya saja.";
+    } else if (state.mode === "script") {
+      descEl.textContent = "Terhubung lewat Apps Script. Kamu bisa membaca dan menambah data langsung dari website.";
+    } else {
+      descEl.textContent = "Terhubung ke Google Sheets mode baca (CSV). Tambah data butuh URL Apps Script.";
+    }
+
+    if (banner) banner.hidden = state.mode !== "demo";
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Render all                                                          */
+  /* ------------------------------------------------------------------ */
+
+  function renderAll() {
+    renderStats();
+    renderChart();
+    renderTable();
+    updateConnection();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Load data                                                           */
+  /* ------------------------------------------------------------------ */
+
+  function setLoading(loading) {
+    state.loading = loading;
+    ["#syncBtn", "#connSync"].forEach((selector) => {
+      const btn = $(selector);
+      if (btn) btn.disabled = loading;
+    });
+    renderTable();
+  }
+
+  async function loadData({ silent = false } = {}) {
+    const plan = buildPlan(state.cfg);
+
+    if (plan.mode === "demo") {
+      loadDemo();
+      return;
+    }
+
+    if (plan.mode === "invalid") {
+      state.mode = "invalid";
+      updateConnection();
+      toast("error", "URL tidak valid", "Tempel link Google Sheets yang benar di Pengaturan.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const text = await fetchText(plan.readUrl);
+
+      let headers;
+      let rows;
+
+      if (plan.mode === "script") {
+        const data = JSON.parse(text);
+        if (!data || data.ok === false) throw new Error(data && data.error ? data.error : "Respons tidak valid");
+        headers = Array.isArray(data.headers) ? data.headers : [];
+        rows = Array.isArray(data.rows) ? data.rows : [];
+      } else {
+        const table = parseCSV(text);
+        if (!table.length) throw new Error("Sheet kosong");
+        headers = table[0];
+        rows = table.slice(1);
+      }
+
+      state.mode = plan.mode;
+      state.lastSync = Date.now();
+      applyData(headers, rows);
+
+      if (!silent) toast("success", "Data tersinkron", `${compactNumber(state.rows.length)} baris dimuat dari Google Sheets.`);
+    } catch (error) {
+      console.error("[SheetFlow] gagal memuat:", error);
+      state.mode = "error";
+      updateConnection();
+      toast(
+        "error",
+        "Gagal memuat data",
+        "Pastikan sheet dipublikasikan ke web (CSV) atau gunakan URL Apps Script. Cek juga koneksi internet."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Add data                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function openAddModal() {
+    if (!state.headers.length) {
+      toast("info", "Belum ada kolom", "Hubungkan spreadsheet terlebih dahulu.");
+      return;
+    }
+
+    const fields = state.headers
+      .map((header, index) => {
+        const numeric = state.numeric.has(header);
+        const wide = header.length > 20 ? " wide" : "";
+        return `<div class="field${wide}">
+          <label for="add-field-${index}">${escapeHtml(header)}</label>
+          <input id="add-field-${index}" data-col="${escapeAttr(header)}" type="${numeric ? "number" : "text"}" ${numeric ? 'step="any"' : ""} autocomplete="off" ${index === 0 ? "required" : ""} />
+        </div>`;
+      })
+      .join("");
+
+    $("#addFields").innerHTML = fields;
+    $("#addHint").textContent =
+      buildPlan(state.cfg).mode === "script"
+        ? "Data akan dikirim dan ditambahkan ke Google Sheets."
+        : "Mode demo/baca: data baru hanya tampil sementara di browser ini.";
+
+    openModal("#addModal");
+    setTimeout(() => {
+      const first = $("#addFields input");
+      if (first) first.focus();
+    }, 100);
+  }
+
+  async function handleAddSubmit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+
+    const record = {};
+    $$("#addFields input").forEach((input) => {
+      const value = input.value.trim();
+      record[input.dataset.col] = state.numeric.has(input.dataset.col) && value !== "" ? Number(value) : value;
+    });
+
+    const plan = buildPlan(state.cfg);
+    const submit = $("#addSubmit");
+    submit.disabled = true;
+    submit.textContent = "Menyimpan…";
+
+    try {
+      if (plan.mode === "script" && plan.writeUrl) {
+        const text = await fetchText(plan.writeUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "append", row: record }),
+        });
+        let result = {};
+        try {
+          result = JSON.parse(text);
+        } catch {
+          /* some deployments return plain text */
+        }
+        if (result && result.ok === false) throw new Error(result.error || "Gagal menambah data");
+
+        closeModal("#addModal");
+        form.reset();
+        await loadData({ silent: true });
+        toast("success", "Data ditambahkan", "Baris baru sudah masuk ke Google Sheets.");
+      } else {
+        const row = {};
+        state.headers.forEach((header) => {
+          row[header] = record[header] ?? "";
+        });
+        state.rows.unshift(row);
+        closeModal("#addModal");
+        form.reset();
+        renderAll();
+        toast("info", "Ditambahkan (sementara)", "Hubungkan Apps Script agar data tersimpan permanen.");
+      }
+    } catch (error) {
+      console.error("[SheetFlow] gagal menambah:", error);
+      toast("error", "Gagal menambah data", error.message || "Terjadi kesalahan.");
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "Tambah data";
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Export                                                              */
+  /* ------------------------------------------------------------------ */
+
+  function exportCSV() {
+    if (!state.rows.length) {
+      toast("info", "Tidak ada data", "Belum ada data yang bisa diekspor.");
+      return;
+    }
+
+    const escapeCell = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      state.headers.map(escapeCell).join(","),
+      ...state.rows.map((row) => state.headers.map((header) => escapeCell(row[header])).join(",")),
+    ];
+
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const date = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `sheetflow-data-${date}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+
+    toast("success", "CSV diekspor", `${state.rows.length} baris disimpan ke perangkatmu.`);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Modals                                                              */
+  /* ------------------------------------------------------------------ */
+
+  let lastFocused = null;
+
+  function openModal(selector) {
+    const modal = typeof selector === "string" ? $(selector) : selector;
+    if (!modal) return;
+    lastFocused = document.activeElement;
+    modal.hidden = false;
+    document.body.style.overflow = "hidden";
+    setTimeout(() => {
+      const focusable =
+        modal.querySelector("input:not([type=hidden]):not([disabled]), select, textarea") ||
+        modal.querySelector("button, [tabindex]");
+      if (focusable) focusable.focus();
+    }, 80);
+  }
+
+  function closeModal(selector) {
+    const modal = typeof selector === "string" ? $(selector) : selector;
+    if (!modal) return;
+    modal.hidden = true;
+    if (!$$(".modal:not([hidden])").length) document.body.style.overflow = "";
+    if (lastFocused && typeof lastFocused.focus === "function") lastFocused.focus();
+    lastFocused = null;
+  }
+
+  function openSettings() {
+    $("#cfgSheet").value = state.cfg.sheet;
+    $("#cfgTab").value = state.cfg.tab;
+    $("#cfgScript").value = state.cfg.script;
+    openModal("#settingsModal");
+  }
+
+  function handleSettingsSubmit(event) {
+    event.preventDefault();
+    const cfg = {
+      sheet: $("#cfgSheet").value.trim(),
+      tab: $("#cfgTab").value.trim(),
+      script: $("#cfgScript").value.trim(),
+    };
+
+    if (!cfg.sheet && !cfg.script) {
+      toast("error", "Masih kosong", "Tempel URL spreadsheet atau URL Apps Script terlebih dahulu.");
+      return;
+    }
+
+    if (cfg.sheet && !/^https?:\/\//i.test(cfg.sheet) && !/^[\w-]{20,}$/.test(cfg.sheet)) {
+      toast("error", "URL tidak valid", "Gunakan link lengkap Google Sheets atau ID spreadsheet.");
+      return;
+    }
+
+    saveConfig(cfg);
+    closeModal("#settingsModal");
+    loadData();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Toasts                                                              */
+  /* ------------------------------------------------------------------ */
+
+  const TOAST_ICONS = { success: "✓", error: "!", info: "i" };
+
+  function toast(type, title, message = "") {
+    const container = $("#toasts");
+    if (!container) return;
+
+    const el = document.createElement("div");
+    el.className = `toast toast-${type}`;
+    el.innerHTML = `
+      <span class="toast-icon" aria-hidden="true">${TOAST_ICONS[type] || "i"}</span>
+      <span class="toast-body">
+        <span class="toast-title">${escapeHtml(title)}</span>
+        ${message ? `<span class="toast-msg">${escapeHtml(message)}</span>` : ""}
+      </span>`;
+
+    const remove = () => {
+      el.classList.add("is-out");
+      setTimeout(() => el.remove(), 300);
+    };
+
+    el.addEventListener("click", remove);
+    container.appendChild(el);
+    setTimeout(remove, 5200);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Theme                                                               */
+  /* ------------------------------------------------------------------ */
+
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const toggle = $("#themeToggle");
+    if (toggle) toggle.setAttribute("aria-pressed", String(theme === "dark"));
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      /* ignore */
+    }
+    const meta = $('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#0a0d18" : "#6d5efc");
+  }
+
+  function initTheme() {
+    let stored = null;
+    try {
+      stored = localStorage.getItem(THEME_KEY);
+    } catch {
+      /* ignore */
+    }
+    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    applyTheme(stored || (prefersDark ? "dark" : "light"));
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Reveal animation                                                    */
+  /* ------------------------------------------------------------------ */
+
+  function initReveal() {
+    const items = $$(".reveal");
+    if (!("IntersectionObserver" in window) || reduceMotion()) {
+      items.forEach((el) => el.classList.add("in"));
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add("in");
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.15, rootMargin: "0px 0px -40px 0px" }
+    );
+
+    items.forEach((el, index) => {
+      el.style.transitionDelay = `${(index % 4) * 70}ms`;
+      observer.observe(el);
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Events                                                              */
+  /* ------------------------------------------------------------------ */
+
+  function initEvents() {
+    $("#themeToggle")?.addEventListener("click", () => {
+      const current = document.documentElement.dataset.theme;
+      applyTheme(current === "dark" ? "light" : "dark");
+    });
+
+    $("#syncBtn")?.addEventListener("click", () => loadData());
+    $("#connSync")?.addEventListener("click", () => loadData());
+    $("#exportBtn")?.addEventListener("click", exportCSV);
+    $("#addBtn")?.addEventListener("click", openAddModal);
+    $("#settingsForm")?.addEventListener("submit", handleSettingsSubmit);
+    $("#addForm")?.addEventListener("submit", handleAddSubmit);
+
+    $("#useDemo")?.addEventListener("click", () => {
+      saveConfig({ sheet: "", tab: "", script: "" });
+      closeModal("#settingsModal");
+      loadDemo({ silent: false });
+    });
+
+    /* search */
+    let searchTimer = null;
+    $("#searchInput")?.addEventListener("input", (event) => {
+      clearTimeout(searchTimer);
+      const value = event.target.value;
+      searchTimer = setTimeout(() => {
+        state.query = value;
+        state.page = 1;
+        renderTable();
+      }, 140);
+    });
+
+    /* sorting (event delegation) */
+    $("#tableHead")?.addEventListener("click", (event) => {
+      const th = event.target.closest("th[data-col]");
+      if (th) sortBy(th.dataset.col);
+    });
+
+    $("#tableHead")?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const th = event.target.closest("th[data-col]");
+      if (!th) return;
+      event.preventDefault();
+      sortBy(th.dataset.col);
+    });
+
+    /* pagination */
+    $("#prevPage")?.addEventListener("click", () => {
+      if (state.page > 1) {
+        state.page -= 1;
+        renderTable();
+      }
+    });
+
+    $("#nextPage")?.addEventListener("click", () => {
+      state.page += 1;
+      renderTable();
+    });
+
+    /* open settings anywhere */
+    document.addEventListener("click", (event) => {
+      if (event.target.closest("[data-open-settings]")) {
+        event.preventDefault();
+        openSettings();
+      }
+    });
+
+    /* close modals */
+    document.addEventListener("click", (event) => {
+      const close = event.target.closest("[data-close]");
+      if (close) {
+        const modal = close.closest(".modal");
+        if (modal) closeModal(modal);
+      }
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      const open = $(".modal:not([hidden])");
+      if (open) closeModal(open);
+    });
+
+    /* header shadow */
+    const header = $(".site-header");
+    const onScroll = () => {
+      if (header) header.classList.toggle("is-scrolled", window.scrollY > 8);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    /* relative time refresh */
+    setInterval(() => {
+      const syncedEl = $("#connSynced");
+      if (syncedEl && state.lastSync) syncedEl.textContent = relativeTime(state.lastSync);
+      const statLabel = $(".stat-card:last-child .stat-value");
+      if (statLabel && state.mode !== "demo" && state.lastSync) {
+        statLabel.textContent = relativeTime(state.lastSync).replace(" lalu", "");
+      }
+    }, 30000);
+
+    /* year */
+    const year = $("#year");
+    if (year) year.textContent = String(new Date().getFullYear());
+  }
+
+  function sortBy(column) {
+    if (!column) return;
+    if (state.sortKey === column) {
+      state.sortDir = state.sortDir === 1 ? -1 : 1;
+    } else {
+      state.sortKey = column;
+      state.sortDir = 1;
+    }
+    state.page = 1;
+    renderTable();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Init                                                                */
+  /* ------------------------------------------------------------------ */
+
+  function init() {
+    initTheme();
+    initEvents();
+    initReveal();
+
+    state.cfg = loadConfig();
+    const plan = buildPlan(state.cfg);
+
+    if (plan.mode === "demo") {
+      state.mode = "demo";
+      applyData(DEMO_HEADERS, DEMO_ROWS);
+      updateConnection();
+    } else if (plan.mode === "invalid") {
+      state.mode = "invalid";
+      state.headers = [];
+      state.rows = [];
+      renderAll();
+      toast("error", "URL tidak valid", "Periksa kembali link spreadsheet di Pengaturan.");
+    } else {
+      loadData({ silent: true });
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
