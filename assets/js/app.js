@@ -1058,7 +1058,7 @@
       }
     } catch (error) {
       console.error("[SheetFlow] gagal menambah:", error);
-      toast("error", "Gagal menambah data", error.message || "Terjadi kesalahan.");
+      toast("error", "Gagal menambah data", friendlyWriteError(error));
     } finally {
       submit.disabled = false;
       submit.textContent = "Tambah data";
@@ -1133,6 +1133,42 @@
     openModal("#settingsModal");
   }
 
+  function scriptUrlProblem(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return null;
+
+    if (/docs\.google\.com|drive\.google\.com/i.test(raw)) {
+      return "Itu link Google Sheets/Drive, bukan URL Apps Script. Buka Extensions > Apps Script > Deploy > New deployment > Web app, lalu salin URL yang berakhir /exec.";
+    }
+
+    /* Diperbolehkan untuk pengujian lokal. */
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(raw)) return null;
+
+    if (!/^https:\/\/script\.google\.com\//i.test(raw)) {
+      return "URL Apps Script harus berasal dari script.google.com. Salin dari Deploy > Manage deployments > Web app.";
+    }
+
+    if (!/\/macros\/s\/[^/]+\/(exec|dev)(?:[?#]|$)/i.test(raw)) {
+      return "URL Apps Script harus berakhir /exec (atau /dev). Buka Deploy > Manage deployments, lalu salin URL Web app.";
+    }
+
+    return null;
+  }
+
+  function friendlyWriteError(error) {
+    const message = String(error && error.message ? error.message : error || "");
+    if (/HTTP 405/.test(message)) {
+      return "Server menolak penulisan (405). Periksa Pengaturan: kolom URL Apps Script harus berisi URL Web app yang berakhir /exec, bukan link Publikasikan ke web/CSV.";
+    }
+    if (/HTTP 401|HTTP 403/.test(message)) {
+      return "Akses ditolak. Deploy ulang Web app dengan Execute as: Me dan Who has access: Anyone.";
+    }
+    if (/HTTP 404/.test(message)) {
+      return "URL Apps Script tidak ditemukan. Deploy ulang Web app, lalu salin URL /exec terbaru.";
+    }
+    return message || "Terjadi kesalahan.";
+  }
+
   function handleSettingsSubmit(event) {
     event.preventDefault();
     const cfg = {
@@ -1148,6 +1184,12 @@
 
     if (cfg.sheet && !/^https?:\/\//i.test(cfg.sheet) && !/^[\w-]{20,}$/.test(cfg.sheet)) {
       toast("error", "URL tidak valid", "Gunakan link lengkap Google Sheets atau ID spreadsheet.");
+      return;
+    }
+
+    const scriptProblem = scriptUrlProblem(cfg.script);
+    if (scriptProblem) {
+      toast("error", "URL Apps Script salah", scriptProblem);
       return;
     }
 
@@ -1507,7 +1549,7 @@
     } catch (error) {
       console.error("[SheetFlow] gagal mengirim foto:", error);
       el.hint.textContent = "Gagal mengirim. Periksa URL Apps Script dan koneksi, lalu coba lagi.";
-      toast("error", "Gagal mengirim foto", error.message || "Terjadi kesalahan.");
+      toast("error", "Gagal mengirim foto", friendlyWriteError(error));
     } finally {
       camera.busy = false;
       el.send.textContent = "Kirim ke Spreadsheet";

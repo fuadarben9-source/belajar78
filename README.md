@@ -74,6 +74,12 @@ Setelah itu tombol **Tambah** akan menulis baris baru ke spreadsheet dan tabel o
 
 > Setiap mengubah script, deploy ulang lewat **Manage deployments → Edit → New version**.
 
+### Troubleshooting
+
+- **HTTP 405 saat menambah data / mengirim foto**: kolom **URL Apps Script Web App** berisi link yang salah (misalnya link **Publikasikan ke web → CSV** yang hanya menerima GET). Pastikan URL-nya berasal dari `script.google.com/macros/s/.../exec`. Website kini menolak URL seperti itu di Pengaturan.
+- **HTTP 403/401**: deploy ulang dengan *Execute as: Me* dan *Who has access: Anyone*, lalu setujui izin first-run.
+- **HTTP 404**: deployment lama sudah terhapus. Buat **New deployment** dan salin URL `/exec` yang baru.
+
 ### 3. Mengirim foto dari kamera ke spreadsheet
 
 Kamera memakai Apps Script yang sama, jadi selesaikan langkah 2 terlebih dahulu.
