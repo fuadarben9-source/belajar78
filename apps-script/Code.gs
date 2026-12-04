@@ -1,8 +1,12 @@
 /**
  * SheetFlow — backend Apps Script (opsional)
  * ---------------------------------------------------------------------------
- * Gunakan script ini kalau kamu ingin website bisa MENAMBAH data ke spreadsheet.
- * Tanpa script ini, website tetap bisa membaca data lewat link "Publikasikan ke web".
+ * Gunakan script ini kalau kamu ingin website bisa MENAMBAH data ke spreadsheet,
+ * termasuk mengirim foto dari kamera. Tanpa script ini, website tetap bisa
+ * membaca data lewat link "Publikasikan ke web".
+ *
+ * Foto akan disimpan ke folder Drive "SheetFlow Photos" dan dicatat di tab
+ * "Foto" (dibuat otomatis) lengkap dengan thumbnail, lokasi, dan keterangan.
  *
  * Cara pakai:
  *  1. Buka spreadsheet-mu → Extensions → Apps Script.
@@ -24,6 +28,15 @@ const SHEET_NAME = "";
 
 /** Nama kolom wajib (opsional). Biarkan kosong untuk menerima semua kolom. */
 const REQUIRED_HEADERS = [];
+
+/** Nama tab tempat foto dari kamera dicatat. Dibuat otomatis jika belum ada. */
+const PHOTO_SHEET_NAME = "Foto";
+
+/** Nama folder Drive untuk menyimpan file foto. */
+const PHOTO_FOLDER_NAME = "SheetFlow Photos";
+
+/** Batas ukuran foto setelah di-decode (8 MB). */
+const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 
 function getSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -65,6 +78,108 @@ function readTable_() {
   return { headers: headers, rows: rows };
 }
 
+function getPhotoSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const existing = ss.getSheetByName(PHOTO_SHEET_NAME);
+  if (existing) return existing;
+
+  const sheet = ss.insertSheet(PHOTO_SHEET_NAME);
+  const headers = ["Waktu", "Foto", "Lokasi", "Keterangan", "Link"];
+  const headerRange = sheet.getRange(1, 1, 1, headers.length);
+  headerRange.setValues([headers]);
+  headerRange.setFontWeight("bold").setBackground("#6d5efc").setFontColor("#ffffff");
+  sheet.setFrozenRows(1);
+  sheet.setColumnWidth(1, 160);
+  sheet.setColumnWidth(2, 170);
+  sheet.setColumnWidth(3, 200);
+  sheet.setColumnWidth(4, 260);
+  sheet.setColumnWidth(5, 260);
+  return sheet;
+}
+
+function getPhotoFolder_() {
+  const folders = DriveApp.getFoldersByName(PHOTO_FOLDER_NAME);
+  if (folders.hasNext()) return folders.next();
+  return DriveApp.createFolder(PHOTO_FOLDER_NAME);
+}
+
+function safeFileName_(text, fallback) {
+  const cleaned = String(text || "")
+    .replace(/[^\w\s.-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (cleaned || fallback).slice(0, 60);
+}
+
+function uploadPhoto_(body) {
+  const match = String(body.photo || "").match(
+    /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/
+  );
+  if (!match) throw new Error("Format foto tidak valid.");
+
+  const mime = match[1].toLowerCase();
+  const allowed = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+  };
+  if (!allowed[mime]) throw new Error("Tipe gambar tidak didukung: " + mime);
+
+  const bytes = Utilities.base64Decode(match[2]);
+  if (!bytes.length) throw new Error("Foto kosong.");
+  if (bytes.length > PHOTO_MAX_BYTES) {
+    throw new Error("Ukuran foto terlalu besar. Maksimal 8 MB.");
+  }
+
+  const location = String(body.location || "").trim().slice(0, 200);
+  const note = String(body.note || "").trim().slice(0, 500);
+  const stamp = Utilities.formatDate(
+    new Date(),
+    Session.getScriptTimeZone(),
+    "yyyy-MM-dd HH:mm:ss"
+  );
+  const fileName =
+    stamp.replace(/[: ]/g, "-") +
+    " - " +
+    safeFileName_(location, "Foto") +
+    "." +
+    allowed[mime];
+
+  const folder = getPhotoFolder_();
+  const file = folder.createFile(Utilities.newBlob(bytes, mime, fileName));
+
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (shareError) {
+    /* Kebijakan Google Workspace bisa melarang link publik. Foto tetap
+       tersimpan dan tetap tampil untuk pemilik spreadsheet. */
+  }
+
+  const thumb =
+    "https://drive.google.com/thumbnail?id=" + file.getId() + "&sz=w1200";
+  const sheet = getPhotoSheet_();
+  const row = sheet.getLastRow() + 1;
+
+  sheet.getRange(row, 1).setValue(stamp);
+  sheet.getRange(row, 2).setFormula('=IMAGE("' + thumb.replace(/"/g, '""') + '")');
+  sheet.getRange(row, 3).setValue(location);
+  sheet.getRange(row, 4).setValue(note);
+  sheet.getRange(row, 5).setValue(file.getUrl());
+  sheet.setRowHeight(row, 100);
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  return json_({
+    ok: true,
+    message: "Foto berhasil dikirim.",
+    url: file.getUrl(),
+    preview: thumb,
+    sheet: sheet.getName(),
+    sheetUrl: ss.getUrl() + "#gid=" + sheet.getSheetId(),
+    row: row,
+  });
+}
+
 function doGet(e) {
   try {
     const action = (e && e.parameter && e.parameter.action) || "read";
@@ -90,6 +205,10 @@ function doPost(e) {
     const raw = (e && e.postData && e.postData.contents) || "{}";
     const body = JSON.parse(raw);
     const action = body.action || "append";
+
+    if (action === "uploadPhoto") {
+      return uploadPhoto_(body);
+    }
 
     if (action !== "append") {
       return json_({ ok: false, error: "Aksi tidak didukung: " + action });

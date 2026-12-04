@@ -21,6 +21,7 @@ Ganti sumber kapan saja lewat menu **Pengaturan**. Dukungan `?gid=` pada URL sud
 
 - Membaca data langsung dari Google Sheets (link biasa dengan `gid`, atau **Publikasikan ke web → CSV**).
 - Opsional: menambah data dari website memakai **Google Apps Script**.
+- **Kamera langsung di website**: jepret foto, tambahkan lokasi/keterangan, lalu kirim ke Google Drive dan tab **Foto** di spreadsheet.
 - Tabel interaktif: pencarian, sortir per kolom, pagination, avatar, badge status.
 - Klik baris untuk membuka **detail lengkap** (teks panjang seperti Jobdesk tampil utuh).
 - Statistik otomatis: total baris, jumlah kolom, rata-rata kolom angka, waktu sinkron.
@@ -39,7 +40,7 @@ assets/
   js/app.js
   img/favicon.svg
 apps-script/
-  Code.gs        # backend opsional (baca + tambah data)
+  Code.gs        # backend opsional (baca, tambah data, upload foto)
 ```
 
 ## Cara pakai
@@ -69,6 +70,24 @@ Setelah itu tombol **Tambah** akan menulis baris baru ke spreadsheet dan tabel o
 
 > Setiap mengubah script, deploy ulang lewat **Manage deployments → Edit → New version**.
 
+### 3. Mengirim foto dari kamera ke spreadsheet
+
+Kamera memakai Apps Script yang sama, jadi selesaikan langkah 2 terlebih dahulu.
+
+1. Klik tombol **Kamera** di toolbar tabel.
+2. Izinkan browser memakai kamera (di HP bisa memilih kamera depan/belakang).
+3. Jepret foto, isi **Lokasi/Site** dan **Keterangan** (opsional), lalu klik **Kirim ke Spreadsheet**.
+4. Foto otomatis:
+   - diunggah ke folder Drive **SheetFlow Photos**;
+   - dicatat di tab **Foto** (dibuat otomatis) dengan kolom Waktu, Foto, Lokasi, Keterangan, Link;
+   - ditampilkan sebagai thumbnail di kolom **Foto**.
+
+Foto dikompres di browser (maksimal sisi 1440 px, JPEG) sebelum dikirim, jadi hemat kuota. Batas ukuran di server 8 MB.
+
+> Kamera browser hanya aktif di **HTTPS** atau **localhost**. Jika izin kamera ditolak, gunakan tombol **Unggah foto** untuk memilih foto dari galeri.
+>
+> Jika tombol **Kamera** menampilkan panduan, berarti URL Apps Script belum diisi. Klik **Salin kode Apps Script** di panduan tersebut, tempel ke editor Apps Script, lalu deploy.
+
 ## Menjalankan secara lokal
 
 Cukup buka `index.html` di browser. Kalau ingin memakai server lokal:
@@ -97,6 +116,7 @@ Repo ini: `https://github.com/fuadarben9-source/belajar78` → `https://fuadarbe
 - Nama kolom yang mengandung kata seperti **Skor/Nilai/Jumlah** otomatis dianggap angka.
 - Kolom **Status/Kehadiran** otomatis tampil sebagai badge berwarna (Hadir/Izin/Sakit, dll).
 - Kolom **Divisi/Kategori/Departemen** dipakai untuk grafik distribusi.
+- Foto dari kamera disimpan di Google Drive; pastikan kuota Drive mencukupi.
 - Konfigurasi disimpan di `localStorage` browser; tidak ada data yang dikirim ke server lain selain Google.
 
 ## Lisensi

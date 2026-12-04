@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="assets/css/style.css?v=20261204" />
-  <script defer src="assets/js/app.js?v=20261204"></script>
+  <link rel="stylesheet" href="assets/css/style.css?v=20261205" />
+  <script defer src="assets/js/app.js?v=20261205"></script>
 </head>
 <body>
   <div class="bg-art" aria-hidden="true">
@@ -163,6 +163,10 @@
               <button class="icon-btn icon-btn-bordered" id="exportBtn" type="button" title="Ekspor CSV" aria-label="Ekspor ke CSV">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
               </button>
+              <button class="btn btn-soft btn-sm" id="cameraBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>
+                Kamera
+              </button>
               <button class="btn btn-primary btn-sm" id="addBtn" type="button">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 Tambah
@@ -249,8 +253,8 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V6a2 2 0 0 1 2-2h13v16H6.5a2.5 2.5 0 0 0 0 5H20"/><path d="M8 8h7M8 12h7"/></svg>
         </div>
         <div>
-          <h3>Ingin bisa menambah data dari website?</h3>
-          <p>Gunakan backend Apps Script gratis: buka <code>apps-script/Code.gs</code> di repo, tempel ke editor Apps Script, deploy sebagai <em>Web app</em>, lalu masukkan URL-nya di Pengaturan.</p>
+          <h3>Ingin bisa menambah data dan mengirim foto?</h3>
+          <p>Gunakan backend Apps Script gratis: buka <code>apps-script/Code.gs</code> di repo, tempel ke editor Apps Script, deploy sebagai <em>Web app</em>, lalu masukkan URL-nya di Pengaturan. Foto dari kamera otomatis disimpan ke Drive dan tab <strong>Foto</strong>.</p>
         </div>
         <a class="btn btn-ghost btn-sm" href="apps-script/Code.gs" target="_blank" rel="noopener">Lihat script</a>
       </div>
@@ -330,7 +334,7 @@
         <div class="field">
           <label for="cfgScript">URL Apps Script Web App <span class="optional">opsional</span></label>
           <input id="cfgScript" type="text" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false" />
-          <small>Diperlukan hanya jika ingin menambah data dari website.</small>
+          <small>Dipakai untuk menambah data dan mengirim foto dari kamera ke spreadsheet.</small>
         </div>
 
         <div class="callout">
@@ -346,6 +350,92 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- CAMERA MODAL -->
+  <div class="modal" id="cameraModal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card camera-card" role="dialog" aria-modal="true" aria-labelledby="cameraTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="cameraTitle">Ambil foto</h2>
+          <p>Foto disimpan ke Google Drive dan dicatat di spreadsheet.</p>
+        </div>
+        <button class="icon-btn" type="button" data-close aria-label="Tutup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="camera-setup" id="cameraSetup" hidden>
+        <div class="camera-setup-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </div>
+        <h3>Butuh Apps Script sekali saja</h3>
+        <p>Kamera mengirim foto lewat Apps Script. Tanpa itu, foto belum bisa masuk ke spreadsheet.</p>
+        <ol class="camera-steps">
+          <li>Buka spreadsheet, klik <strong>Extensions &rarr; Apps Script</strong>.</li>
+          <li>Tempel kode SheetFlow, lalu <strong>Deploy &rarr; New deployment &rarr; Web app</strong>.</li>
+          <li>Pilih <strong>Execute as: Me</strong> dan <strong>Who has access: Anyone</strong>, lalu salin URL <code>/exec</code>.</li>
+          <li>Tempel URL itu di <strong>Pengaturan</strong> website ini.</li>
+        </ol>
+        <div class="camera-setup-actions">
+          <button class="btn btn-soft btn-sm" type="button" id="copyScript">Salin kode Apps Script</button>
+          <a class="btn btn-ghost btn-sm" id="openSheetLink" href="#" target="_blank" rel="noopener">Buka spreadsheet</a>
+          <button class="btn btn-primary btn-sm" type="button" data-open-settings>Buka Pengaturan</button>
+        </div>
+      </div>
+
+      <div class="camera-body" id="cameraBody" hidden>
+        <div class="camera-stage">
+          <video id="cameraVideo" autoplay playsinline muted></video>
+          <img id="cameraPreview" alt="Pratinjau foto" hidden />
+          <div class="camera-overlay" id="cameraStatus">Menyiapkan kamera...</div>
+          <button class="camera-switch" id="cameraSwitch" type="button" aria-label="Ganti kamera" title="Ganti kamera" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></svg>
+          </button>
+        </div>
+
+        <div class="camera-controls">
+          <button class="camera-shutter" id="cameraShutter" type="button" aria-label="Ambil foto"><span></span></button>
+          <button class="btn btn-ghost btn-sm" id="cameraRetake" type="button" hidden>Ulangi</button>
+          <label class="btn btn-ghost btn-sm camera-file">
+            <input id="cameraFile" type="file" accept="image/*" capture="environment" hidden />
+            Unggah foto
+          </label>
+        </div>
+
+        <div class="form-grid camera-fields">
+          <div class="field">
+            <label for="photoLocation">Lokasi / Site</label>
+            <input id="photoLocation" type="text" autocomplete="off" placeholder="Contoh: Kantor Kec. Kesamben" />
+          </div>
+          <div class="field">
+            <label for="photoNote">Keterangan</label>
+            <input id="photoNote" type="text" autocomplete="off" placeholder="Contoh: Perbaikan konektor UTP" />
+          </div>
+        </div>
+
+        <p class="form-hint" id="cameraHint">Foto otomatis dikompres sebelum dikirim. Maksimal 8 MB.</p>
+
+        <div class="camera-result" id="cameraResult" hidden>
+          <span class="camera-result-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
+          </span>
+          <div>
+            <strong>Foto terkirim ke spreadsheet</strong>
+            <a id="cameraLink" href="#" target="_blank" rel="noopener">Buka foto di Spreadsheet</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="camera-meta" id="cameraMeta"></span>
+        <div class="modal-foot-right">
+          <button class="btn btn-ghost btn-sm" type="button" data-close>Batal</button>
+          <button class="btn btn-primary" id="cameraSend" type="button" disabled>Kirim ke Spreadsheet</button>
+        </div>
+      </div>
     </div>
   </div>
 

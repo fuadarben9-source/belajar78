@@ -1493,6 +1493,181 @@ td.is-num { text-align: right; }
   color: var(--muted);
 }
 
+/* Camera capture */
+
+.camera-card { width: min(620px, 100%); }
+
+.camera-stage {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #0b0e16;
+}
+
+.camera-stage video,
+.camera-stage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.camera-stage video[hidden],
+.camera-stage img[hidden] { display: none; }
+
+.camera-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #fff;
+  background: linear-gradient(180deg, rgba(10, 13, 22, 0.25), rgba(10, 13, 22, 0.78));
+}
+
+.camera-overlay[hidden] { display: none; }
+
+.camera-switch {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  background: rgba(10, 13, 22, 0.55);
+  color: #fff;
+  backdrop-filter: blur(8px);
+  transition: background-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+
+.camera-switch:hover { background: rgba(10, 13, 22, 0.75); transform: scale(1.05); }
+.camera-switch[hidden] { display: none; }
+.camera-switch svg { width: 19px; height: 19px; }
+
+.camera-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0 18px;
+}
+
+.camera-shutter {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 3px solid var(--brand);
+  border-radius: 50%;
+  background: transparent;
+  transition: transform 0.15s var(--ease), opacity 0.2s var(--ease);
+}
+
+.camera-shutter span {
+  display: block;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--brand), #8c6dff);
+  box-shadow: 0 6px 18px -6px var(--brand);
+}
+
+.camera-shutter:hover:not(:disabled) { transform: scale(1.05); }
+.camera-shutter:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.camera-file { cursor: pointer; }
+
+.camera-fields { margin-top: 2px; }
+.camera-fields .field { margin-bottom: 0; }
+
+.camera-meta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.camera-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(15, 157, 118, 0.28);
+  border-radius: 12px;
+  background: var(--ok-soft);
+  font-size: 0.8rem;
+}
+
+.camera-result[hidden] { display: none; }
+
+.camera-result-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ok);
+  color: #fff;
+}
+
+.camera-result-icon svg { width: 18px; height: 18px; }
+.camera-result strong { display: block; color: var(--text); }
+.camera-result a { color: var(--ok); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+
+.camera-setup { text-align: center; padding: 6px 0 2px; }
+
+.camera-setup-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 14px;
+  border-radius: 18px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.camera-setup-icon svg { width: 30px; height: 30px; }
+.camera-setup h3 { font-size: 1.05rem; margin-bottom: 6px; }
+.camera-setup > p { max-width: 430px; margin: 0 auto 16px; font-size: 0.82rem; color: var(--muted); }
+
+.camera-steps {
+  display: grid;
+  gap: 8px;
+  max-width: 470px;
+  margin: 0 auto 18px;
+  padding: 14px 16px 14px 34px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  text-align: left;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.camera-steps li::marker { color: var(--brand); font-weight: 800; }
+.camera-steps strong { color: var(--text); }
+.camera-steps code { font-family: var(--mono); font-size: 0.71rem; }
+
+.camera-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
 /* Detail row */
 
 .detail-list {

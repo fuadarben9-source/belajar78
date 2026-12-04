@@ -174,6 +174,14 @@
     cfg: { sheet: "", tab: "", script: "" },
   };
 
+  const camera = {
+    stream: null,
+    facing: "environment",
+    photo: "",
+    meta: "",
+    busy: false,
+  };
+
   /* ------------------------------------------------------------------ */
   /* Config & endpoints                                                  */
   /* ------------------------------------------------------------------ */
@@ -1050,12 +1058,14 @@
     const modal = typeof selector === "string" ? $(selector) : selector;
     if (!modal) return;
     modal.hidden = true;
+    if (modal.id === "cameraModal") closeCamera();
     if (!$$(".modal:not([hidden])").length) document.body.style.overflow = "";
     if (lastFocused && typeof lastFocused.focus === "function") lastFocused.focus();
     lastFocused = null;
   }
 
   function openSettings() {
+    if ($("#cameraModal") && !$("#cameraModal").hidden) closeModal("#cameraModal");
     $("#cfgSheet").value = state.cfg.sheet;
     $("#cfgTab").value = state.cfg.tab;
     $("#cfgScript").value = state.cfg.script;
@@ -1083,6 +1093,399 @@
     saveConfig(cfg);
     closeModal("#settingsModal");
     loadData();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Camera capture                                                      */
+  /* ------------------------------------------------------------------ */
+
+  function cameraEls() {
+    return {
+      modal: $("#cameraModal"),
+      setup: $("#cameraSetup"),
+      body: $("#cameraBody"),
+      video: $("#cameraVideo"),
+      preview: $("#cameraPreview"),
+      status: $("#cameraStatus"),
+      shutter: $("#cameraShutter"),
+      retake: $("#cameraRetake"),
+      switchBtn: $("#cameraSwitch"),
+      send: $("#cameraSend"),
+      meta: $("#cameraMeta"),
+      hint: $("#cameraHint"),
+      result: $("#cameraResult"),
+      link: $("#cameraLink"),
+    };
+  }
+
+  function cameraScriptReady() {
+    const plan = buildPlan(state.cfg);
+    return plan.mode === "script" && Boolean(plan.writeUrl);
+  }
+
+  function spreadsheetEditUrl() {
+    const raw = String(state.cfg.sheet || "").trim();
+    const standard = raw.match(/\/spreadsheets\/d\/([\w-]{20,})/);
+    if (standard) return `https://docs.google.com/spreadsheets/d/${standard[1]}/edit`;
+    if (/^[\w-]{20,}$/.test(raw)) return `https://docs.google.com/spreadsheets/d/${raw}/edit`;
+    return "https://docs.google.com/spreadsheets/";
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function resetCameraUi() {
+    const el = cameraEls();
+    if (!el.modal) return;
+
+    camera.photo = "";
+    camera.meta = "";
+    camera.busy = false;
+
+    el.setup.hidden = true;
+    el.body.hidden = false;
+    el.video.hidden = false;
+    el.preview.hidden = true;
+    el.preview.removeAttribute("src");
+    el.status.hidden = false;
+    el.status.textContent = "Menyiapkan kamera...";
+    el.shutter.disabled = true;
+    el.retake.hidden = true;
+    el.switchBtn.hidden = true;
+    el.send.hidden = false;
+    el.send.disabled = true;
+    el.send.textContent = "Kirim ke Spreadsheet";
+    el.meta.textContent = "";
+    el.hint.textContent = "Foto otomatis dikompres sebelum dikirim. Maksimal 8 MB.";
+    el.result.hidden = true;
+
+    if (el.link) {
+      el.link.href = "#";
+      el.link.textContent = "Buka foto di Spreadsheet";
+    }
+
+    const location = $("#photoLocation");
+    const note = $("#photoNote");
+    if (location) location.value = "";
+    if (note) note.value = "";
+    const file = $("#cameraFile");
+    if (file) file.value = "";
+  }
+
+  function openCamera() {
+    const el = cameraEls();
+    if (!el.modal) return;
+
+    resetCameraUi();
+    const ready = cameraScriptReady();
+    el.setup.hidden = ready;
+    el.body.hidden = !ready;
+    el.send.hidden = !ready;
+
+    const sheetLink = $("#openSheetLink");
+    if (sheetLink) sheetLink.href = spreadsheetEditUrl();
+
+    openModal("#cameraModal");
+    if (ready) startCamera();
+  }
+
+  function closeCamera() {
+    stopCamera();
+    camera.photo = "";
+    camera.busy = false;
+
+    const preview = $("#cameraPreview");
+    if (preview) {
+      preview.hidden = true;
+      preview.removeAttribute("src");
+    }
+  }
+
+  function stopCamera() {
+    if (camera.stream) {
+      camera.stream.getTracks().forEach((track) => track.stop());
+      camera.stream = null;
+    }
+    const video = $("#cameraVideo");
+    if (video) video.srcObject = null;
+  }
+
+  function cameraErrorMessage(error) {
+    const name = error && error.name ? error.name : "";
+    if (name === "NotAllowedError" || name === "SecurityError") {
+      return "Izin kamera ditolak. Izinkan akses kamera di browser, atau gunakan tombol Unggah foto.";
+    }
+    if (name === "NotFoundError" || name === "OverconstrainedError") {
+      return "Kamera tidak ditemukan. Gunakan tombol Unggah foto dari galeri.";
+    }
+    if (name === "NotReadableError") {
+      return "Kamera sedang dipakai aplikasi lain. Tutup aplikasi itu lalu coba lagi.";
+    }
+    const detail = error && error.message ? ` (${error.message})` : "";
+    return `Kamera gagal dibuka${detail}. Gunakan tombol Unggah foto.`;
+  }
+
+  function cameraFail(message) {
+    const el = cameraEls();
+    el.video.hidden = true;
+    el.status.hidden = false;
+    el.status.textContent = message;
+    el.shutter.disabled = true;
+    el.switchBtn.hidden = true;
+    el.hint.textContent = "Kamu tetap bisa mengirim foto lewat tombol Unggah foto.";
+  }
+
+  async function startCamera() {
+    const el = cameraEls();
+    if (!el.video) return;
+
+    stopCamera();
+    el.preview.hidden = true;
+    el.video.hidden = false;
+    el.status.hidden = false;
+    el.status.textContent = "Meminta izin kamera...";
+    el.shutter.disabled = true;
+    el.retake.hidden = true;
+    el.result.hidden = true;
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      cameraFail("Browser ini tidak mendukung kamera. Gunakan tombol Unggah foto.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: camera.facing },
+          width: { ideal: 1600 },
+          height: { ideal: 1200 },
+        },
+      });
+
+      camera.stream = stream;
+      el.video.srcObject = stream;
+      await el.video.play();
+      el.status.hidden = true;
+      el.shutter.disabled = false;
+      el.hint.textContent = "Posisikan objek di dalam bingkai, lalu tekan tombol bulat.";
+
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        el.switchBtn.hidden = devices.filter((device) => device.kind === "videoinput").length < 2;
+      } catch {
+        el.switchBtn.hidden = false;
+      }
+    } catch (error) {
+      camera.stream = null;
+      cameraFail(cameraErrorMessage(error));
+    }
+  }
+
+  function switchCamera() {
+    camera.facing = camera.facing === "environment" ? "user" : "environment";
+    startCamera();
+  }
+
+  function renderPhoto(source, sourceWidth, sourceHeight) {
+    const maxSide = 1440;
+    const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
+    const width = Math.max(1, Math.round(sourceWidth * scale));
+    const height = Math.max(1, Math.round(sourceHeight * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(source, 0, 0, width, height);
+
+    return {
+      dataUrl: canvas.toDataURL("image/jpeg", 0.82),
+      width,
+      height,
+    };
+  }
+
+  function applyPhoto(result) {
+    const el = cameraEls();
+    camera.photo = result.dataUrl;
+    camera.meta = `${result.width} x ${result.height} - ${formatBytes(Math.round((result.dataUrl.length * 3) / 4))}`;
+
+    el.preview.src = result.dataUrl;
+    el.preview.hidden = false;
+    el.video.hidden = true;
+    el.status.hidden = true;
+    el.shutter.disabled = true;
+    el.retake.hidden = false;
+    el.switchBtn.hidden = true;
+    el.send.disabled = false;
+    el.meta.textContent = camera.meta;
+    el.result.hidden = true;
+    el.hint.textContent = "Tambahkan lokasi dan keterangan (opsional), lalu kirim.";
+    $("#photoLocation")?.focus();
+  }
+
+  function capturePhoto() {
+    const el = cameraEls();
+    const video = el.video;
+    if (!camera.stream || !video || !video.videoWidth) {
+      toast("info", "Kamera belum siap", "Tunggu sebentar lalu coba lagi.");
+      return;
+    }
+    applyPhoto(renderPhoto(video, video.videoWidth, video.videoHeight));
+    stopCamera();
+  }
+
+  function retakePhoto() {
+    startCamera();
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Gagal membaca file."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("File bukan gambar yang didukung."));
+      image.src = src;
+    });
+  }
+
+  async function handleCameraFile(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+
+    if (!/^image\//.test(file.type)) {
+      toast("error", "Bukan gambar", "Pilih file foto (JPG atau PNG).");
+      return;
+    }
+
+    if (file.size > 15 * 1024 * 1024) {
+      toast("error", "Foto terlalu besar", "Maksimal 15 MB sebelum dikompres.");
+      return;
+    }
+
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const image = await loadImage(dataUrl);
+      applyPhoto(renderPhoto(image, image.naturalWidth, image.naturalHeight));
+      stopCamera();
+    } catch (error) {
+      toast("error", "Gagal memakai foto", error.message || "Coba file lain.");
+    }
+  }
+
+  async function sendPhoto() {
+    const el = cameraEls();
+    const plan = buildPlan(state.cfg);
+
+    if (!camera.photo || camera.busy) return;
+
+    if (plan.mode !== "script" || !plan.writeUrl) {
+      toast("error", "Apps Script belum terhubung", "Atur URL Apps Script di Pengaturan terlebih dahulu.");
+      return;
+    }
+
+    camera.busy = true;
+    el.send.disabled = true;
+    el.send.textContent = "Mengirim...";
+    el.hint.textContent = "Mengunggah foto ke Google Drive...";
+    el.result.hidden = true;
+
+    try {
+      const text = await fetchText(
+        plan.writeUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "uploadPhoto",
+            photo: camera.photo,
+            location: $("#photoLocation")?.value.trim() || "",
+            note: $("#photoNote")?.value.trim() || "",
+          }),
+        },
+        60000
+      );
+
+      let result = {};
+      try {
+        result = JSON.parse(text);
+      } catch {
+        /* some deployments return plain text */
+      }
+
+      if (!result || result.ok === false) {
+        throw new Error((result && result.error) || "Gagal mengirim foto.");
+      }
+
+      const link = result.sheetUrl || result.url || spreadsheetEditUrl();
+      if (el.link) {
+        el.link.href = link;
+        el.link.textContent = result.sheetUrl ? "Buka tab Foto di Spreadsheet" : "Buka foto di Google Drive";
+      }
+
+      el.result.hidden = false;
+      el.hint.textContent = "Foto tersimpan. Kamu bisa menutup jendela ini.";
+      el.retake.hidden = true;
+      camera.photo = "";
+      toast("success", "Foto terkirim", "Foto masuk ke Google Drive dan tab Foto spreadsheet.");
+    } catch (error) {
+      console.error("[SheetFlow] gagal mengirim foto:", error);
+      el.hint.textContent = "Gagal mengirim. Periksa URL Apps Script dan koneksi, lalu coba lagi.";
+      toast("error", "Gagal mengirim foto", error.message || "Terjadi kesalahan.");
+    } finally {
+      camera.busy = false;
+      el.send.textContent = "Kirim ke Spreadsheet";
+      el.send.disabled = !camera.photo;
+    }
+  }
+
+  async function copyScript() {
+    try {
+      const text = await fetchText("apps-script/Code.gs", {}, 10000);
+      let copied = false;
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          /* fallback below */
+        }
+      }
+
+      if (!copied) {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "readonly");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        copied = document.execCommand("copy");
+        area.remove();
+      }
+
+      if (!copied) throw new Error("Clipboard tidak tersedia.");
+      toast("success", "Kode disalin", "Buka Extensions > Apps Script, tempel kode, lalu Deploy sebagai Web app.");
+    } catch (error) {
+      console.error("[SheetFlow] gagal menyalin script:", error);
+      toast("error", "Gagal menyalin", "Buka apps-script/Code.gs di repo, lalu salin manual.");
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -1186,6 +1589,15 @@
     $("#addBtn")?.addEventListener("click", openAddModal);
     $("#settingsForm")?.addEventListener("submit", handleSettingsSubmit);
     $("#addForm")?.addEventListener("submit", handleAddSubmit);
+
+    /* camera */
+    $("#cameraBtn")?.addEventListener("click", openCamera);
+    $("#cameraShutter")?.addEventListener("click", capturePhoto);
+    $("#cameraRetake")?.addEventListener("click", retakePhoto);
+    $("#cameraSwitch")?.addEventListener("click", switchCamera);
+    $("#cameraSend")?.addEventListener("click", sendPhoto);
+    $("#cameraFile")?.addEventListener("change", handleCameraFile);
+    $("#copyScript")?.addEventListener("click", copyScript);
 
     $("#useDemo")?.addEventListener("click", () => {
       saveConfig({ sheet: "", tab: "", script: "" });
