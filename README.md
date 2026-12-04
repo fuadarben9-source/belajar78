@@ -55,6 +55,10 @@ apps-script/
 Alternatif: tempel ID spreadsheet (bagian panjang di antara `/d/` dan `/edit`) dan isi nama tab bila perlu.
 
 > Catatan: mode CSV bersifat **baca saja**. Sheet harus dapat diakses publik (read-only).
+>
+> Jika baris pertama berisi judul laporan (bukan nama kolom), website otomatis mencari baris header yang cocok di beberapa baris pertama.
+>
+> Jika URL spreadsheet **dan** URL Apps Script sama-sama diisi, data tetap dibaca dari spreadsheet (CSV) dan Apps Script hanya dipakai untuk menulis (tambah data/foto). Ini membuat sinkronisasi tetap jalan meskipun Apps Script bermasalah.
 
 ### 2. Agar website bisa menambah data (opsional)
 

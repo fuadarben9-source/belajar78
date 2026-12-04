@@ -222,20 +222,26 @@
   }
 
   function buildPlan(cfg) {
-    if (cfg.script.trim()) {
-      const script = cfg.script.trim().replace(/\/+$/, "");
-      return {
-        mode: "script",
-        readUrl: `${script}${script.includes("?") ? "&" : "?"}action=read`,
-        writeUrl: script,
-      };
+    const script = cfg.script.trim().replace(/\/+$/, "");
+    const writeUrl = script || null;
+    const raw = cfg.sheet.trim();
+
+    /* Tanpa URL spreadsheet: baca lewat Apps Script (jika ada). */
+    if (!raw) {
+      if (script) {
+        return {
+          mode: "script",
+          readUrl: `${script}${script.includes("?") ? "&" : "?"}action=read`,
+          writeUrl: script,
+        };
+      }
+      return { mode: "demo" };
     }
 
-    const raw = cfg.sheet.trim();
-    if (!raw) return { mode: "demo" };
-
+    /* Ada URL spreadsheet: selalu baca dari sheet. Apps Script hanya
+       dipakai untuk menulis (tambah data / foto). */
     if (/^https?:\/\//i.test(raw)) {
-      if (/output=csv/i.test(raw)) return { mode: "csv", readUrl: raw };
+      if (/output=csv/i.test(raw)) return { mode: "csv", readUrl: raw, writeUrl };
 
       const published = raw.match(/\/spreadsheets\/d\/e\/([\w-]+)/);
       if (published) {
@@ -244,23 +250,24 @@
         return {
           mode: "csv",
           readUrl: `https://docs.google.com/spreadsheets/d/e/${published[1]}/pub?output=csv&single=true${gidParam}`,
+          writeUrl,
         };
       }
 
       const standard = raw.match(/\/spreadsheets\/d\/([\w-]{20,})/);
       if (standard) {
         const gid = raw.match(/[?&#]gid=([\w-]+)/i)?.[1];
-        return { mode: "csv", readUrl: gvizUrl(standard[1], cfg.tab.trim(), gid) };
+        return { mode: "csv", readUrl: gvizUrl(standard[1], cfg.tab.trim(), gid), writeUrl };
       }
 
-      return { mode: "invalid" };
+      return { mode: "invalid", writeUrl };
     }
 
     if (/^[\w-]{20,}$/.test(raw)) {
-      return { mode: "csv", readUrl: gvizUrl(raw, cfg.tab.trim()) };
+      return { mode: "csv", readUrl: gvizUrl(raw, cfg.tab.trim()), writeUrl };
     }
 
-    return { mode: "invalid" };
+    return { mode: "invalid", writeUrl };
   }
 
   /* ------------------------------------------------------------------ */
@@ -312,6 +319,53 @@
     }
 
     return rows.filter((cells) => cells.some((cell) => String(cell).trim() !== ""));
+  }
+
+  const HEADER_HINTS =
+    /\b(no|nomor|id|nama|name|perangkat|merk|merek|jumlah|qty|satuan|unit|harga|price|total|link|tautan|tanggal|hari|waktu|email|alamat|telepon|site|lokasi|problem|jobdesk|case|device|kategori|category|divisi|departemen|status|keterangan|catatan|skor|nilai)\b/i;
+
+  /* Banyak sheet punya baris judul sebelum header asli. Deteksi header hanya
+     dilakukan jika baris pertama tidak terlihat seperti header lengkap. */
+  function detectHeaderRow(table) {
+    const firstFilled = table[0].filter((cell) => String(cell ?? "").trim() !== "").length;
+    if (firstFilled >= 3) return 0;
+
+    const limit = Math.min(table.length, 10);
+    let best = { index: 0, score: 0, hints: 0 };
+
+    for (let i = 0; i < limit; i += 1) {
+      const cells = table[i].map((cell) => String(cell ?? "").trim()).filter(Boolean);
+      if (cells.length < 3) continue;
+
+      const unique = new Set(cells.map((cell) => cell.toLowerCase())).size;
+      if (unique < 3) continue;
+
+      let hints = 0;
+      let numeric = 0;
+      let dates = 0;
+      let long = 0;
+      let urls = 0;
+
+      cells.forEach((cell) => {
+        if (HEADER_HINTS.test(cell)) hints += 1;
+        if (/^-?[\d.,%]+$/.test(cell)) numeric += 1;
+        if (
+          /\b(jan|feb|mar|apr|mei|may|jun|jul|agu|aug|sep|okt|oct|nov|des|dec)\b/i.test(cell) ||
+          /^\d{4}-\d{2}-\d{2}$/.test(cell)
+        ) {
+          dates += 1;
+        }
+        if (cell.length > 50) long += 1;
+        if (/^https?:\/\//i.test(cell) || /^www\./i.test(cell)) urls += 1;
+      });
+
+      if (hints < 2) continue;
+
+      const score = unique + hints * 2 - numeric * 2 - dates * 2 - long - urls;
+      if (score > best.score) best = { index: i, score, hints };
+    }
+
+    return best.hints >= 2 ? best.index : 0;
   }
 
   async function fetchText(url, options = {}, timeout = 15000) {
@@ -808,8 +862,10 @@
       descEl.textContent = "URL spreadsheet tidak dikenali. Tempel link lengkap dari Google Sheets atau ID-nya saja.";
     } else if (state.mode === "script") {
       descEl.textContent = "Terhubung lewat Apps Script. Kamu bisa membaca dan menambah data langsung dari website.";
+    } else if (buildPlan(state.cfg).writeUrl) {
+      descEl.textContent = "Data dibaca dari Google Sheets (CSV). Kamu juga bisa menambah data dan mengirim foto lewat Apps Script.";
     } else {
-      descEl.textContent = "Terhubung ke Google Sheets mode baca (CSV). Tambah data butuh URL Apps Script.";
+      descEl.textContent = "Terhubung ke Google Sheets mode baca (CSV). Tambah data dan foto butuh URL Apps Script.";
     }
 
     if (banner) banner.hidden = state.mode !== "demo";
@@ -869,8 +925,14 @@
       } else {
         const table = parseCSV(text);
         if (!table.length) throw new Error("Sheet kosong");
-        headers = table[0];
-        rows = table.slice(1);
+
+        const headerIndex = detectHeaderRow(table);
+        const width = Math.max(...table.map((line) => line.length));
+        headers = Array.from({ length: width }, (_, i) =>
+          String(table[headerIndex][i] ?? "").trim()
+        );
+
+        rows = table.slice(headerIndex + 1);
       }
 
       state.mode = plan.mode;
@@ -937,10 +999,9 @@
       .join("");
 
     $("#addFields").innerHTML = fields;
-    $("#addHint").textContent =
-      buildPlan(state.cfg).mode === "script"
-        ? "Data akan dikirim dan ditambahkan ke Google Sheets."
-        : "Mode demo/baca: data baru hanya tampil sementara di browser ini.";
+    $("#addHint").textContent = buildPlan(state.cfg).writeUrl
+      ? "Data akan dikirim dan ditambahkan ke Google Sheets."
+      : "Mode demo/baca: data baru hanya tampil sementara di browser ini.";
 
     openModal("#addModal");
     setTimeout(() => {
@@ -966,7 +1027,7 @@
     submit.textContent = "Menyimpan…";
 
     try {
-      if (plan.mode === "script" && plan.writeUrl) {
+      if (plan.writeUrl) {
         const text = await fetchText(plan.writeUrl, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
@@ -1120,7 +1181,7 @@
 
   function cameraScriptReady() {
     const plan = buildPlan(state.cfg);
-    return plan.mode === "script" && Boolean(plan.writeUrl);
+    return Boolean(plan.writeUrl);
   }
 
   function spreadsheetEditUrl() {
@@ -1394,7 +1455,7 @@
 
     if (!camera.photo || camera.busy) return;
 
-    if (plan.mode !== "script" || !plan.writeUrl) {
+    if (!plan.writeUrl) {
       toast("error", "Apps Script belum terhubung", "Atur URL Apps Script di Pengaturan terlebih dahulu.");
       return;
     }
