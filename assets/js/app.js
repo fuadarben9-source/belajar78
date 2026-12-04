@@ -13,6 +13,20 @@
   const THEME_KEY = "sheetflow.theme";
   const PER_PAGE = 8;
 
+  /* Sumber data bawaan: Rekap Troubleshooting Diskominfo Kab. Blitar */
+  const DEFAULT_SHEET_URL =
+    "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?gid=2083150296#gid=2083150296";
+  const DEFAULT_CONFIG = { sheet: DEFAULT_SHEET_URL, tab: "", script: "" };
+
+  /* Nama kolom panjang ditampilkan lebih ringkas, kunci data tetap asli. */
+  const HEADER_LABELS = {
+    "Rekaputulasi Troubleshooting DIskominfo Kab. Blitar Bulan Januari 2024 No": "No",
+    "Troubleshoot Categori": "Kategori Troubleshooting",
+  };
+
+  const displayHeader = (header) => HEADER_LABELS[header] || header;
+  const cleanText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -153,6 +167,7 @@
     sortKey: null,
     sortDir: 1,
     page: 1,
+    pageRows: [],
     mode: "demo",
     lastSync: null,
     loading: false,
@@ -166,15 +181,18 @@
   function loadConfig() {
     try {
       const raw = localStorage.getItem(CFG_KEY);
-      if (!raw) return { sheet: "", tab: "", script: "" };
+      if (!raw) return { ...DEFAULT_CONFIG };
       const parsed = JSON.parse(raw);
+      const sheet = String(parsed.sheet || "").trim();
+      const script = String(parsed.script || "").trim();
+      if (!sheet && !script) return { ...DEFAULT_CONFIG };
       return {
-        sheet: String(parsed.sheet || ""),
+        sheet,
         tab: String(parsed.tab || ""),
-        script: String(parsed.script || ""),
+        script,
       };
     } catch {
-      return { sheet: "", tab: "", script: "" };
+      return { ...DEFAULT_CONFIG };
     }
   }
 
@@ -188,9 +206,11 @@
     }
   }
 
-  function gvizUrl(id, tab) {
+  function gvizUrl(id, tab, gid) {
     const base = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv`;
-    return tab ? `${base}&sheet=${encodeURIComponent(tab)}` : base;
+    if (tab) return `${base}&sheet=${encodeURIComponent(tab)}`;
+    if (gid) return `${base}&gid=${encodeURIComponent(gid)}`;
+    return base;
   }
 
   function buildPlan(cfg) {
@@ -211,14 +231,19 @@
 
       const published = raw.match(/\/spreadsheets\/d\/e\/([\w-]+)/);
       if (published) {
+        const gid = raw.match(/[?&#]gid=([\w-]+)/i)?.[1];
+        const gidParam = gid ? `&gid=${encodeURIComponent(gid)}` : "";
         return {
           mode: "csv",
-          readUrl: `https://docs.google.com/spreadsheets/d/e/${published[1]}/pub?output=csv&single=true`,
+          readUrl: `https://docs.google.com/spreadsheets/d/e/${published[1]}/pub?output=csv&single=true${gidParam}`,
         };
       }
 
       const standard = raw.match(/\/spreadsheets\/d\/([\w-]{20,})/);
-      if (standard) return { mode: "csv", readUrl: gvizUrl(standard[1], cfg.tab.trim()) };
+      if (standard) {
+        const gid = raw.match(/[?&#]gid=([\w-]+)/i)?.[1];
+        return { mode: "csv", readUrl: gvizUrl(standard[1], cfg.tab.trim(), gid) };
+      }
 
       return { mode: "invalid" };
     }
@@ -315,9 +340,10 @@
   }
 
   const NUMERIC_HEADER = /skor|nilai|score|jumlah|total|harga|price|omzet|gaji|umur|usia|qty|kuantitas|stok|poin|rating/i;
+  const ID_HEADER = /\b(no|nomor|id)\b\.?$/i;
   const NAME_HEADER = /nama|name|anggota|peserta|karyawan|member|siswa|pelanggan/i;
-  const CATEGORY_HEADER = /divisi|kategori|departemen|tim|team|jabatan|role|status|kehadiran|kota|lokasi|kecamatan|provinsi/i;
-  const CHIP_HEADER = /status|kehadiran|kondisi|kategori|divisi|prioritas|role|jabatan|tim|departemen|tingkat|level/i;
+  const CATEGORY_HEADER = /divisi|kategori|departemen|tim|team|jabatan|role|status|kehadiran|kota|lokasi|kecamatan|provinsi|problem|case|device|troubleshoot/i;
+  const CHIP_HEADER = /status|kehadiran|kondisi|kategori|divisi|prioritas|role|jabatan|tim|departemen|tingkat|level|problem|case|device|troubleshoot/i;
 
   const STATUS_TONE = {
     hadir: "ok", aktif: "ok", selesai: "ok", lunas: "ok", ya: "ok", sukses: "ok",
@@ -326,6 +352,8 @@
     draft: "warn", cuti: "warn", offline: "warn",
     sakit: "bad", batal: "bad", gagal: "bad", tidak: "bad", ditolak: "bad",
     rejected: "bad", telat: "bad", expired: "bad", nonaktif: "bad",
+    monitoring: "warn", configuration: "neutral", repairing: "ok", replacment: "bad",
+    "adding part/device": "ok",
   };
 
   function applyData(rawHeaders, rawRows) {
@@ -350,13 +378,19 @@
       keptIndexes.length
     );
 
-    const rows = rawRows.map((cells) => {
-      const record = {};
-      headers.forEach((header, position) => {
-        record[header] = String(cells[keptIndexes[position]] ?? "").trim();
+    const rows = rawRows
+      .map((cells) => {
+        const record = {};
+        headers.forEach((header, position) => {
+          record[header] = cleanText(cells[keptIndexes[position]]);
+        });
+        return record;
+      })
+      .filter((row) => {
+        const filled = Object.values(row).filter((value) => value !== "").length;
+        if (headers.length > 2 && filled <= 1) return false;
+        return filled > 0;
       });
-      return record;
-    });
 
     state.headers = headers;
     state.rows = rows;
@@ -365,15 +399,18 @@
       headers.filter((header) => {
         const values = rows.map((row) => row[header]).filter((value) => value !== "");
         if (!values.length) return false;
+        if (ID_HEADER.test(header)) return false;
         const numericCount = values.filter(isNum).length;
         return numericCount / values.length >= 0.6 || NUMERIC_HEADER.test(header);
       })
     );
 
     const textCols = headers.filter((header) => !state.numeric.has(header));
-    state.avatarCol =
-      textCols.find((header) => NAME_HEADER.test(header)) || textCols[0] || headers[0] || null;
+    const problemCol = headers.find((header) => /problem/i.test(header));
+    const siteCol = headers.find((header) => /site|lokasi|tempat/i.test(header));
+    state.avatarCol = siteCol || textCols[0] || headers[0] || null;
     state.categoryCol =
+      problemCol ||
       textCols.find((header) => header !== state.avatarCol && CATEGORY_HEADER.test(header)) ||
       textCols.find((header) => header !== state.avatarCol) ||
       headers[0] ||
@@ -442,7 +479,12 @@
         value: avg !== null ? round(avg, 1) : compactNumber(uniqueValues),
         raw: avg !== null ? avg : uniqueValues,
         decimals: avg !== null ? 1 : 0,
-        label: avg !== null && numericCol ? numericCol : state.categoryCol || "Nilai unik",
+        label:
+          avg !== null && numericCol
+            ? displayHeader(numericCol)
+            : state.categoryCol
+              ? displayHeader(state.categoryCol)
+              : "Nilai unik",
       },
       {
         icon: ICON.clock,
@@ -530,7 +572,7 @@
     const top = entries.slice(0, 5);
     const max = top.length ? top[0][1] : 1;
 
-    title.textContent = `Distribusi ${column}`;
+    title.textContent = `Distribusi ${displayHeader(column)}`;
     sub.textContent = `${counts.size} nilai unik`;
 
     if (!top.length) {
@@ -642,14 +684,16 @@
     state.page = Math.min(state.page, totalPages);
     const start = (state.page - 1) * PER_PAGE;
     const pageRows = rows.slice(start, start + PER_PAGE);
+    state.pageRows = pageRows;
 
     /* header */
     thead.innerHTML = `<tr>${state.headers
       .map((header) => {
         const active = state.sortKey === header;
         const indicator = active ? (state.sortDir === 1 ? "▲" : "▼") : "↕";
-        return `<th scope="col" data-col="${escapeAttr(header)}" ${active ? `data-sort="${state.sortDir}"` : ""} tabindex="0" role="button" aria-label="Urutkan berdasarkan ${escapeAttr(header)}">
-          <span class="th-inner">${escapeHtml(header)}<span class="sort-ind" aria-hidden="true">${indicator}</span></span>
+        const label = displayHeader(header);
+        return `<th scope="col" data-col="${escapeAttr(header)}" ${active ? `data-sort="${state.sortDir}"` : ""} tabindex="0" role="button" aria-label="Urutkan berdasarkan ${escapeAttr(label)}" title="${escapeAttr(label)}">
+          <span class="th-inner">${escapeHtml(label)}<span class="sort-ind" aria-hidden="true">${indicator}</span></span>
         </th>`;
       })
       .join("")}</tr>`;
@@ -668,27 +712,27 @@
       stateEl.hidden = true;
       tbody.innerHTML = pageRows
         .map(
-          (row) => `<tr>${state.headers
+          (row, rowIndex) => `<tr class="data-row" data-row-index="${rowIndex}" tabindex="0">${state.headers
             .map((header) => {
               const value = row[header];
               const numeric = state.numeric.has(header);
               const cls = numeric ? ' class="is-num"' : "";
 
               if (header === state.avatarCol && value) {
-                return `<td${cls}><span class="cell-person"><span class="cell-ava" style="background:${avatarGradient(value)}">${escapeHtml(initials(value))}</span>${escapeHtml(value)}</span></td>`;
+                return `<td${cls}><span class="cell-person"><span class="cell-ava" style="background:${avatarGradient(value)}">${escapeHtml(initials(value))}</span><span class="cell-text" title="${escapeAttr(value)}">${escapeHtml(value)}</span></span></td>`;
               }
 
               const tone = toneFor(header, value);
               if (tone) {
                 const toneClass = tone === "neutral" ? "badge-neutral" : `badge-${tone}`;
-                return `<td${cls}><span class="chip ${toneClass}">${escapeHtml(value)}</span></td>`;
+                return `<td${cls}><span class="chip ${toneClass}" title="${escapeAttr(value)}">${escapeHtml(value)}</span></td>`;
               }
 
               if (numeric) {
                 return `<td class="is-num"><span class="cell-num">${escapeHtml(value || "—")}</span></td>`;
               }
 
-              return `<td${cls} title="${escapeAttr(value)}">${escapeHtml(value)}</td>`;
+              return `<td${cls} title="${escapeAttr(value)}"><span class="cell-text">${escapeHtml(value)}</span></td>`;
             })
             .join("")}</tr>`
         )
@@ -791,7 +835,7 @@
     const plan = buildPlan(state.cfg);
 
     if (plan.mode === "demo") {
-      loadDemo();
+      loadDemo({ silent: false });
       return;
     }
 
@@ -844,6 +888,28 @@
   /* Add data                                                            */
   /* ------------------------------------------------------------------ */
 
+  function openDetail(row) {
+    if (!row) return;
+
+    const firstHeader = state.headers[0];
+    const title = row[state.avatarCol] || row[firstHeader] || "Detail data";
+    const sub = $("#detailSub");
+
+    $("#detailTitle").textContent = cleanText(title);
+    if (sub) {
+      sub.textContent = `${firstHeader ? `${displayHeader(firstHeader)} ${row[firstHeader] || "—"}` : "Data"} · ${state.headers.length} kolom`;
+    }
+
+    $("#detailList").innerHTML = state.headers
+      .map(
+        (header) =>
+          `<div><dt>${escapeHtml(displayHeader(header))}</dt><dd>${escapeHtml(row[header] || "—")}</dd></div>`
+      )
+      .join("");
+
+    openModal("#detailModal");
+  }
+
   function openAddModal() {
     if (!state.headers.length) {
       toast("info", "Belum ada kolom", "Hubungkan spreadsheet terlebih dahulu.");
@@ -853,9 +919,10 @@
     const fields = state.headers
       .map((header, index) => {
         const numeric = state.numeric.has(header);
+        const label = displayHeader(header);
         const wide = header.length > 20 ? " wide" : "";
         return `<div class="field${wide}">
-          <label for="add-field-${index}">${escapeHtml(header)}</label>
+          <label for="add-field-${index}">${escapeHtml(label)}</label>
           <input id="add-field-${index}" data-col="${escapeAttr(header)}" type="${numeric ? "number" : "text"}" ${numeric ? 'step="any"' : ""} autocomplete="off" ${index === 0 ? "required" : ""} />
         </div>`;
       })
@@ -1136,6 +1203,21 @@
         state.page = 1;
         renderTable();
       }, 140);
+    });
+
+    /* row detail */
+    $("#tableBody")?.addEventListener("click", (event) => {
+      const tr = event.target.closest("tr[data-row-index]");
+      if (!tr) return;
+      openDetail(state.pageRows[Number(tr.dataset.rowIndex)]);
+    });
+
+    $("#tableBody")?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const tr = event.target.closest("tr[data-row-index]");
+      if (!tr) return;
+      event.preventDefault();
+      openDetail(state.pageRows[Number(tr.dataset.rowIndex)]);
     });
 
     /* sorting (event delegation) */

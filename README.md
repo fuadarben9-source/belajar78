@@ -4,11 +4,25 @@ Ubah Google Spreadsheet menjadi dashboard website yang menarik — tanpa backend
 
 ![status](https://img.shields.io/badge/status-siap%20pakai-6d5efc)
 
+## Sumber data bawaan
+
+Website ini otomatis tersambung ke spreadsheet:
+
+**Rekapitulasi Troubleshooting Diskominfo Kab. Blitar — Januari 2024**
+`https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?gid=2083150296`
+
+- ID spreadsheet: `1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ`
+- Tab/gid: `2083150296`
+- 76 baris data, 8 kolom (No, Hari/Tanggal, Site, Problem, Jobdesk, Case, Device, Kategori)
+
+Ganti sumber kapan saja lewat menu **Pengaturan**. Dukungan `?gid=` pada URL sudah otomatis, jadi tab tertentu bisa langsung dipilih.
+
 ## Fitur
 
-- Membaca data langsung dari Google Sheets (mode **Publikasikan ke web → CSV**).
+- Membaca data langsung dari Google Sheets (link biasa dengan `gid`, atau **Publikasikan ke web → CSV**).
 - Opsional: menambah data dari website memakai **Google Apps Script**.
 - Tabel interaktif: pencarian, sortir per kolom, pagination, avatar, badge status.
+- Klik baris untuk membuka **detail lengkap** (teks panjang seperti Jobdesk tampil utuh).
 - Statistik otomatis: total baris, jumlah kolom, rata-rata kolom angka, waktu sinkron.
 - Grafik distribusi kategori (top 5) tanpa library tambahan.
 - Ekspor data ke CSV.
