@@ -1014,11 +1014,139 @@
   /* Render all                                                          */
   /* ------------------------------------------------------------------ */
 
+  function findHeader(regex) {
+    return state.headers.find((h) => regex.test(h)) || null;
+  }
+
+  function renderInsights() {
+    const topEl = $("#insightTop");
+    const fixEl = $("#insightFix");
+    const subEl = $("#insightSub");
+    const topBadge = $("#insightTopBadge");
+    const fixBadge = $("#insightFixBadge");
+    if (!topEl || !fixEl) return;
+
+    const rows = state.rows || [];
+    if (!rows.length) {
+      topEl.innerHTML = '<li class="insight-empty">Belum ada data.</li>';
+      fixEl.innerHTML = '<li class="insight-empty">Belum ada data.</li>';
+      if (subEl) subEl.textContent = "belum ada data";
+      if (topBadge) topBadge.textContent = "0";
+      if (fixBadge) { fixBadge.textContent = "0"; fixBadge.className = "insight-badge"; }
+      return;
+    }
+
+    const problemCol = findHeader(/problem|kendala|masalah|keluhan|gangguan/i) || state.categoryCol;
+    const siteCol = findHeader(/site|lokasi|tempat|kantor|nama/i);
+    const catCol = findHeader(/troubleshoot\s*categori|kategori\s*troubleshoot|kategori|status/i) || state.categoryCol;
+    const caseCol = findHeader(/\bcase\b|kasus/i);
+
+    // "Sering terkendala" - top problems/issues
+    const issueKey = problemCol || caseCol || catCol || state.headers[0];
+    const issueCounts = new Map();
+    rows.forEach((row) => {
+      const v = cleanText(row[issueKey]);
+      if (!v) return;
+      issueCounts.set(v, (issueCounts.get(v) || 0) + 1);
+    });
+    const topIssues = Array.from(issueCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const maxIssue = topIssues.length ? topIssues[0][1] : 0;
+
+    if (!topIssues.length) {
+      topEl.innerHTML = '<li class="insight-empty">Tidak ada data kendala.</li>';
+      if (topBadge) topBadge.textContent = "0";
+    } else {
+      topEl.innerHTML = topIssues.map(([name, count]) => {
+        const heat = count === maxIssue && count > 1 ? "hot" : (count >= Math.max(2, maxIssue * 0.5) ? "mid" : "");
+        return `<li class="insight-item">
+          <span class="insight-name" title="${escapeAttr(name)}">${escapeHtml(name)}</span>
+          <span class="insight-count ${heat}">${count}</span>
+        </li>`;
+      }).join("");
+      if (topBadge) topBadge.textContent = String(topIssues.length);
+    }
+
+    // "Perlu diperbaiki" - items needing repair/replacement/action or recurring site issues
+    const fixPattern = /repair|replac|ganti|rusak|tambah|add|perbaikan|perbaiki|fix|broken|error|down|mati|putus|gangguan/i;
+    const monitorPattern = /monitor|pantau/i;
+
+    const fixRows = rows.filter((row) => {
+      const cat = cleanText(row[catCol] || "").toLowerCase();
+      const prob = cleanText(row[problemCol] || "").toLowerCase();
+      const kase = cleanText(row[caseCol] || "").toLowerCase();
+      return fixPattern.test(cat) || fixPattern.test(prob) || fixPattern.test(kase);
+    });
+
+    // Group fix rows by a meaningful label (problem/site recurring)
+    const fixMap = new Map();
+    fixRows.forEach((row) => {
+      const problem = cleanText(row[problemCol] || row[caseCol] || "");
+      const site = cleanText(row[siteCol] || "");
+      const cat = cleanText(row[catCol] || "");
+      let label = problem || cat || "Perlu penanganan";
+      let meta = "";
+      if (site && problem) meta = site;
+      else if (site) { label = site; meta = problem || cat; }
+      else if (cat && problem && cat !== problem) meta = cat;
+      // normalize label a bit
+      label = label.replace(/\s+/g, " ").trim();
+      const key = (label + "||" + meta).toLowerCase();
+      const prev = fixMap.get(key);
+      if (prev) { prev.count += 1; if (!prev.meta && meta) prev.meta = meta; }
+      else { fixMap.set(key, { label, meta, count: 1 }); }
+    });
+
+    let fixItems = Array.from(fixMap.values()).sort((a, b) => b.count - a.count).slice(0, 5);
+
+    // Fallback: recurring site+problem combos (open issues that repeat)
+    if (!fixItems.length) {
+      const combo = new Map();
+      rows.forEach((row) => {
+        const problem = cleanText(row[problemCol] || "");
+        const site = cleanText(row[siteCol] || "");
+        if (!problem) return;
+        const label = problem;
+        const meta = site || "";
+        const key = (label + "||" + meta).toLowerCase();
+        const prev = combo.get(key);
+        if (prev) prev.count += 1;
+        else combo.set(key, { label, meta, count: 1 });
+      });
+      fixItems = Array.from(combo.values()).filter((x) => x.count > 1).sort((a, b) => b.count - a.count).slice(0, 5);
+    }
+
+    if (!fixItems.length) {
+      fixEl.innerHTML = '<li class="insight-empty">Tidak ada item yang ditandai perlu diperbaiki.</li>';
+      if (fixBadge) { fixBadge.textContent = "0"; fixBadge.className = "insight-badge"; }
+    } else {
+      fixEl.innerHTML = fixItems.map((item) => {
+        const heat = item.count >= 5 ? "hot" : (item.count >= 2 ? "mid" : "");
+        return `<li class="insight-item">
+          <span class="insight-name" title="${escapeAttr(item.label + (item.meta ? ' - ' + item.meta : ''))}">
+            ${escapeHtml(item.label)}
+            ${item.meta ? `<span class="insight-meta">${escapeHtml(item.meta)}</span>` : ""}
+          </span>
+          <span class="insight-count ${heat}">${item.count}</span>
+        </li>`;
+      }).join("");
+      if (fixBadge) {
+        fixBadge.textContent = String(fixRows.length || fixItems.reduce((n, x) => n + x.count, 0));
+        fixBadge.className = "insight-badge " + (fixRows.length >= 10 ? "danger" : "warn");
+      }
+    }
+
+    if (subEl) {
+      const sheetLabel = state.activeSheet === "__all__" && state.sheets.length > 1 ? " (semua sheet)" : "";
+      subEl.textContent = `dari ${compactNumber(rows.length)} baris${sheetLabel}`;
+    }
+  }
+
   function renderAll() {
     renderStats();
     renderChart();
     renderTable();
     updateConnection();
+    renderInsights();
   }
 
   /* ------------------------------------------------------------------ */
@@ -1069,12 +1197,35 @@
     return { headers, rows };
   }
 
+  function isIncidentTable(parsed) {
+    const hs = (parsed.headers || []).map((h) => String(h || "").trim()).filter(Boolean);
+    const norm = hs.map((h) => h.toLowerCase());
+    const has = (re) => norm.some((h) => re.test(h));
+    const hasIssue = has(/problem|kendala|masalah|jobdesk|uraian|case|kasus|troubleshoot|kategori/);
+    const hasContext = has(/site|lokasi|tempat|kantor|hari|tanggal|date|\bno\b|nomor|reporter|progress|solusi|device/);
+    return hasIssue && hasContext && hs.length >= 4;
+  }
+
   function mergeSheetTables(tables) {
     // tables: [{name, headers, rows}]
+    const normHeader = (h) => {
+      const t = String(h || "").trim();
+      if (!t) return "";
+      if (/^no\.?$/i.test(t) || /rekap.*no/i.test(t)) return "No";
+      if (/hari.*tanggal|^tanggal$/i.test(t)) return "Hari, Tanggal";
+      if (/^site$/i.test(t) || /lokasi/i.test(t)) return "Site";
+      if (/^problem$/i.test(t) || /kendala|masalah/i.test(t)) return "Problem";
+      if (/^jobdesk$/i.test(t) || /uraian|pekerjaan/i.test(t)) return "Jobdesk";
+      if (/^case$/i.test(t) || /kasus/i.test(t)) return "Case";
+      if (/^device$/i.test(t) || /perangkat/i.test(t)) return "Device";
+      if (/troubleshoot.*categori|kategori.*troubleshoot/i.test(t)) return "Troubleshoot Categori";
+      return t;
+    };
+
     const allHeaders = [];
     const seen = new Set();
     const addHeader = (h) => {
-      const name = String(h || "").trim();
+      const name = normHeader(h);
       if (!name || seen.has(name)) return;
       seen.add(name);
       allHeaders.push(name);
@@ -1089,14 +1240,16 @@
         allHeaders.forEach((h) => { record[h] = ""; });
         record["Sheet"] = t.name;
         t.headers.forEach((h, i) => {
-          const key = String(h || "").trim();
+          const key = normHeader(h);
           if (!key) return;
-          record[key] = cleanText(cells[i]);
+          const val = cleanText(cells[i]);
+          if (val === "") return;
+          // keep first non-empty value for the normalized key
+          if (!record[key]) record[key] = val;
         });
         // skip fully empty rows
-        const filled = Object.values(record).filter((v) => v !== "" && v !== t.name).length;
-        if (allHeaders.length > 2 && filled <= 0) return;
-        if (filled > 0 || (allHeaders.length <= 2 && String(record["Sheet"] || "") !== "")) mergedRows.push(record);
+        const filled = Object.entries(record).filter(([k, v]) => k !== "Sheet" && v !== "").length;
+        if (filled > 0) mergedRows.push(record);
       });
     });
 
@@ -1172,11 +1325,15 @@
             }));
             tables.push(...results);
           }
-          const merged = mergeSheetTables(tables);
+          const incidentTables = tables.filter((t) => isIncidentTable(t));
+          const used = incidentTables.length ? incidentTables : tables.filter((t) => (t.headers || []).length);
+          const merged = mergeSheetTables(used);
           headers = merged.headers;
           rows = merged.rows;
+          state._skippedSheets = tables.length - used.length;
           if (!headers.length) throw new Error("Sheet kosong");
         } else {
+          state._skippedSheets = 0;
           const selected = state.sheets.find((s) => s.gid === state.activeSheet);
           const url = selected ? csvUrlForSheet(plan, state.cfg, selected.gid) : plan.readUrl;
           const text = await fetchText(url);
@@ -1195,7 +1352,8 @@
         const sheetLabel = state.activeSheet === "__all__" && state.sheets.length > 1
           ? ` dari ${state.sheets.length} sheet`
           : (state.sheets.find((s) => s.gid === state.activeSheet) ? ` (${state.sheets.find((s) => s.gid === state.activeSheet).name})` : "");
-        toast("success", "Data tersinkron", `${compactNumber(state.rows.length)} baris dimuat${sheetLabel}.`);
+        const skipNote = state._skippedSheets > 0 && state.activeSheet === "__all__" ? ` (${state._skippedSheets} sheet rekap dilewati)` : "";
+        toast("success", "Data tersinkron", `${compactNumber(state.rows.length)} baris dimuat${sheetLabel}${skipNote}.`);
       }
     } catch (error) {
       console.error("[SheetFlow] gagal memuat:", error);
