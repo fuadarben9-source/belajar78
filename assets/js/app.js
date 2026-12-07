@@ -15,7 +15,7 @@
 
   /* Sumber data bawaan (bisa diganti lewat menu Pengaturan). */
   const DEFAULT_SHEET_URL =
-    "https://docs.google.com/spreadsheets/d/e/2PACX-1vTyLs0qaQYg4fTwzXxFh23LukEZqcQwzUl5KDHiAR4UdsIUzD62juzuwJzZbRwHQA/pub?output=csv";
+    "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?usp=sharing&ouid=104991492356466051741&rtpof=true&sd=true";
   const DEFAULT_CONFIG = { sheet: DEFAULT_SHEET_URL, tab: "", script: "" };
 
   /* Nama kolom panjang ditampilkan lebih ringkas, kunci data tetap asli. */
@@ -198,7 +198,7 @@
       const oldDefaults = [
         "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?gid=2083150296#gid=2083150296",
         "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?gid=2083150296",
-        "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?usp=sharing&ouid=104991492356466051741&rtpof=true&sd=true",
+        "https://docs.google.com/spreadsheets/d/e/2PACX-1vTyLs0qaQYg4fTwzXxFh23LukEZqcQwzUl5KDHiAR4UdsIUzD62juzuwJzZbRwHQA/pub?output=csv",
       ];
       const isOldDefault =
         oldDefaults.includes(sheet) ||

@@ -6,9 +6,11 @@ Ubah Google Spreadsheet menjadi dashboard website yang menarik — tanpa backend
 
 ## Sumber data bawaan
 
-Website ini otomatis tersambung ke spreadsheet (CSV publik):
+Website ini otomatis tersambung ke spreadsheet:
 
-`https://docs.google.com/spreadsheets/d/e/2PACX-1vTyLs0qaQYg4fTwzXxFh23LukEZqcQwzUl5KDHiAR4UdsIUzD62juzuwJzZbRwHQA/pub?output=csv`
+`https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?usp=sharing&ouid=104991492356466051741&rtpof=true&sd=true`
+
+- ID spreadsheet: `1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ`
 
 Ganti sumber kapan saja lewat menu **Pengaturan**. Dukungan `?gid=` pada URL juga didukung, jadi tab tertentu bisa langsung dipilih.
 
