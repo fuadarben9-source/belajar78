@@ -13,9 +13,9 @@
   const THEME_KEY = "sheetflow.theme";
   const PER_PAGE = 8;
 
-  /* Sumber data bawaan: Rekap Troubleshooting Diskominfo Kab. Blitar */
+  /* Sumber data bawaan (bisa diganti lewat menu Pengaturan). */
   const DEFAULT_SHEET_URL =
-    "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?gid=2083150296#gid=2083150296";
+    "https://docs.google.com/spreadsheets/d/e/2PACX-1vTyLs0qaQYg4fTwzXxFh23LukEZqcQwzUl5KDHiAR4UdsIUzD62juzuwJzZbRwHQA/pub?output=csv";
   const DEFAULT_CONFIG = { sheet: DEFAULT_SHEET_URL, tab: "", script: "" };
 
   /* Nama kolom panjang ditampilkan lebih ringkas, kunci data tetap asli. */
@@ -191,8 +191,21 @@
       const raw = localStorage.getItem(CFG_KEY);
       if (!raw) return { ...DEFAULT_CONFIG };
       const parsed = JSON.parse(raw);
-      const sheet = String(parsed.sheet || "").trim();
+      let sheet = String(parsed.sheet || "").trim();
       const script = String(parsed.script || "").trim();
+
+      // Migrasi: jika config masih memakai URL bawaan lama, ganti ke URL bawaan baru.
+      const oldDefaults = [
+        "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?gid=2083150296#gid=2083150296",
+        "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?gid=2083150296",
+        "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?usp=sharing&ouid=104991492356466051741&rtpof=true&sd=true",
+      ];
+      const isOldDefault =
+        oldDefaults.includes(sheet) ||
+        (sheet.includes("/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/") &&
+          sheet !== DEFAULT_SHEET_URL);
+      if (isOldDefault) sheet = DEFAULT_SHEET_URL;
+
       if (!sheet && !script) return { ...DEFAULT_CONFIG };
       return {
         sheet,
