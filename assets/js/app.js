@@ -18,6 +18,47 @@
     "https://docs.google.com/spreadsheets/d/1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ/edit?usp=sharing&ouid=104991492356466051741&rtpof=true&sd=true";
   const DEFAULT_CONFIG = { sheet: DEFAULT_SHEET_URL, tab: "", script: "" };
 
+  /* Daftar sheet bawaan untuk spreadsheet default (fallback saat discovery gagal). */
+  const DEFAULT_SHEETS = [
+    { name: "Januari Last Change", gid: "2083150296" },
+    { name: "Pivot Januari", gid: "1446276355" },
+    { name: "TAB CASE", gid: "1684818780" },
+    { name: "Januari Master", gid: "1137264643" },
+    { name: "Februari", gid: "352207472" },
+    { name: "Maret", gid: "983881496" },
+    { name: "April", gid: "1346645772" },
+    { name: "Juli 2024", gid: "64020032" },
+    { name: "SITE", gid: "934519975" },
+    { name: "Agustus 2024", gid: "879168791" },
+    { name: "OKtober 2024", gid: "604586684" },
+    { name: "November 2024", gid: "2065817081" },
+    { name: "September 2024", gid: "1256418105" },
+    { name: "Desember 2024", gid: "692771650" },
+    { name: "Januari 2025", gid: "1525098890" },
+    { name: "Februari 2025", gid: "1486659085" },
+    { name: "Maret 2025", gid: "2032591794" },
+    { name: "April 2025", gid: "1662357874" },
+    { name: "Mei 2025", gid: "2113401398" },
+    { name: "Juni 2025", gid: "1346315496" },
+    { name: "Juli 2025", gid: "1382202030" },
+    { name: "Agustus 2025", gid: "1470843484" },
+    { name: "Oktober 2025", gid: "1786491890" },
+    { name: "September 2025", gid: "1868424586" },
+    { name: "November 2025", gid: "1599268334" },
+    { name: "Desember 2025", gid: "117306550" },
+    { name: "Januari 2026", gid: "1233714777" },
+    { name: "Februari 2026", gid: "1642427072" },
+    { name: "Maret 2026", gid: "488124602" },
+    { name: "April 2026", gid: "1010113896" },
+    { name: "Mei 2026", gid: "1450184688" },
+    { name: "Juni 2026", gid: "1390986882" },
+    { name: "Juli 2026", gid: "365434578" },
+    { name: "Agustus 2026", gid: "1478879677" },
+    { name: "September 2026", gid: "1972425158" },
+    { name: "Oktober 2026", gid: "2027172564" },
+    { name: "November 2026", gid: "806311921" },
+  ];
+
   /* Nama kolom panjang ditampilkan lebih ringkas, kunci data tetap asli. */
   const HEADER_LABELS = {
     "Rekaputulasi Troubleshooting DIskominfo Kab. Blitar Bulan Januari 2024 No": "No",
@@ -172,6 +213,8 @@
     lastSync: null,
     loading: false,
     cfg: { sheet: "", tab: "", script: "" },
+    sheets: [],
+    activeSheet: null,
   };
 
   const camera = {
@@ -234,6 +277,66 @@
     return base;
   }
 
+  function sheetIdFromConfig(cfg) {
+    const raw = String((cfg && cfg.sheet) || "").trim();
+    const m = raw.match(/\/spreadsheets\/d\/([\w-]{20,})/);
+    if (m) return m[1];
+    if (/^[\w-]{20,}$/.test(raw)) return raw;
+    return "";
+  }
+
+  function gidFromUrl(url) {
+    const raw = String(url || "");
+    const m = raw.match(/[?&#]gid=([\w-]+)/i);
+    return m ? m[1] : "";
+  }
+
+  function defaultSheetsFor(cfg) {
+    const id = sheetIdFromConfig(cfg);
+    if (id === "1sZOXVbtwQwN9vt4Ninw7h2FFlgatvAyJ") return DEFAULT_SHEETS.map((s) => ({ ...s }));
+    // fallback: published 2PACX link previously used for same spreadsheet
+    const raw = String((cfg && cfg.sheet) || "");
+    if (raw.includes("2PACX-1vTyLs0qaQYg4fTwzXxFh23LukEZqcQwzUl5KDHiAR4UdsIUzD62juzuwJzZbRwHQA")) {
+      return DEFAULT_SHEETS.map((s) => ({ ...s }));
+    }
+    return [];
+  }
+
+  async function discoverSheets(cfg) {
+    const fallback = defaultSheetsFor(cfg);
+    const id = sheetIdFromConfig(cfg);
+    if (!id) return fallback;
+    // Try htmlview (works when sheet is viewable by link; may be blocked by CORS in some browsers)
+    try {
+      const text = await fetchText(`https://docs.google.com/spreadsheets/d/${id}/htmlview`, {}, 12000);
+      const items = [];
+      const re = /items\.push\(\{name: "([^"]+)", pageUrl: "[^"]*gid=\\?(\d+)/g;
+      let m;
+      while ((m = re.exec(text))) items.push({ name: m[1], gid: m[2] });
+      if (items.length) return items;
+    } catch (_) {
+      /* ignore - use fallback */
+    }
+    // Try the public worksheets feed-less approach: no reliable public endpoint without publish.
+    return fallback;
+  }
+
+  function normalizeSheetSelection(sheets, cfg, current) {
+    if (!sheets.length) return null;
+    if (current && (current === "__all__" || sheets.some((s) => s.gid === current))) return current;
+    const gid = gidFromUrl(cfg.sheet);
+    if (gid && sheets.some((s) => s.gid === gid)) return gid;
+    const tab = String(cfg.tab || "").trim().toLowerCase();
+    if (tab) {
+      const byName = sheets.find((s) => s.name.toLowerCase() === tab);
+      if (byName) return byName.gid;
+      const byGid = sheets.find((s) => s.gid === tab);
+      if (byGid) return byGid.gid;
+    }
+    // Default: show all sheets combined when there are multiple.
+    return sheets.length > 1 ? "__all__" : sheets[0].gid;
+  }
+
   function buildPlan(cfg) {
     const script = cfg.script.trim().replace(/\/+$/, "");
     const writeUrl = script || null;
@@ -254,33 +357,56 @@
     /* Ada URL spreadsheet: selalu baca dari sheet. Apps Script hanya
        dipakai untuk menulis (tambah data / foto). */
     if (/^https?:\/\//i.test(raw)) {
-      if (/output=csv/i.test(raw)) return { mode: "csv", readUrl: raw, writeUrl };
+      if (/output=csv/i.test(raw)) {
+        const gid = gidFromUrl(raw);
+        return { mode: "csv", readUrl: raw, writeUrl, sheetId: "", gid, published: null, rawCsv: true };
+      }
 
       const published = raw.match(/\/spreadsheets\/d\/e\/([\w-]+)/);
       if (published) {
-        const gid = raw.match(/[?&#]gid=([\w-]+)/i)?.[1];
+        const gid = gidFromUrl(raw);
         const gidParam = gid ? `&gid=${encodeURIComponent(gid)}` : "";
         return {
           mode: "csv",
           readUrl: `https://docs.google.com/spreadsheets/d/e/${published[1]}/pub?output=csv&single=true${gidParam}`,
           writeUrl,
+          sheetId: "",
+          gid,
+          published: published[1],
         };
       }
 
       const standard = raw.match(/\/spreadsheets\/d\/([\w-]{20,})/);
       if (standard) {
-        const gid = raw.match(/[?&#]gid=([\w-]+)/i)?.[1];
-        return { mode: "csv", readUrl: gvizUrl(standard[1], cfg.tab.trim(), gid), writeUrl };
+        const gid = gidFromUrl(raw);
+        return {
+          mode: "csv",
+          readUrl: gvizUrl(standard[1], cfg.tab.trim(), gid),
+          writeUrl,
+          sheetId: standard[1],
+          gid,
+          published: null,
+        };
       }
 
       return { mode: "invalid", writeUrl };
     }
 
     if (/^[\w-]{20,}$/.test(raw)) {
-      return { mode: "csv", readUrl: gvizUrl(raw, cfg.tab.trim()), writeUrl };
+      return { mode: "csv", readUrl: gvizUrl(raw, cfg.tab.trim()), writeUrl, sheetId: raw, gid: "", published: null };
     }
 
     return { mode: "invalid", writeUrl };
+  }
+
+  function csvUrlForSheet(plan, cfg, gid) {
+    if (plan.published) {
+      const gidParam = gid ? `&gid=${encodeURIComponent(gid)}` : "";
+      return `https://docs.google.com/spreadsheets/d/e/${plan.published}/pub?output=csv&single=true${gidParam}`;
+    }
+    const id = plan.sheetId || sheetIdFromConfig(cfg);
+    if (id) return gvizUrl(id, "", gid || "");
+    return plan.readUrl;
   }
 
   /* ------------------------------------------------------------------ */
@@ -908,16 +1034,94 @@
     renderTable();
   }
 
+  function renderSheetPicker() {
+    const wrap = $("#sheetPickWrap");
+    const sel = $("#sheetSelect");
+    if (!wrap || !sel) return;
+    const sheets = state.sheets || [];
+    if (!sheets.length) {
+      wrap.hidden = true;
+      sel.innerHTML = "";
+      return;
+    }
+    wrap.hidden = false;
+    const options = [];
+    if (sheets.length > 1) {
+      options.push(`<option value="__all__">Semua sheet (${sheets.length})</option>`);
+    }
+    sheets.forEach((s) => {
+      options.push(`<option value="${escapeAttr(s.gid)}">${escapeHtml(s.name)}</option>`);
+    });
+    sel.innerHTML = options.join("");
+    const val = state.activeSheet && (state.activeSheet === "__all__" || sheets.some((s) => s.gid === state.activeSheet))
+      ? state.activeSheet
+      : (sheets.length > 1 ? "__all__" : sheets[0].gid);
+    sel.value = val;
+  }
+
+  function parseSheetCsv(text) {
+    const table = parseCSV(text);
+    if (!table.length) return { headers: [], rows: [] };
+    const headerIndex = detectHeaderRow(table);
+    const width = Math.max(...table.map((line) => line.length));
+    const headers = Array.from({ length: width }, (_, i) => String(table[headerIndex][i] ?? "").trim());
+    const rows = table.slice(headerIndex + 1);
+    return { headers, rows };
+  }
+
+  function mergeSheetTables(tables) {
+    // tables: [{name, headers, rows}]
+    const allHeaders = [];
+    const seen = new Set();
+    const addHeader = (h) => {
+      const name = String(h || "").trim();
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      allHeaders.push(name);
+    };
+    addHeader("Sheet");
+    tables.forEach((t) => t.headers.forEach(addHeader));
+
+    const mergedRows = [];
+    tables.forEach((t) => {
+      t.rows.forEach((cells) => {
+        const record = {};
+        allHeaders.forEach((h) => { record[h] = ""; });
+        record["Sheet"] = t.name;
+        t.headers.forEach((h, i) => {
+          const key = String(h || "").trim();
+          if (!key) return;
+          record[key] = cleanText(cells[i]);
+        });
+        // skip fully empty rows
+        const filled = Object.values(record).filter((v) => v !== "" && v !== t.name).length;
+        if (allHeaders.length > 2 && filled <= 0) return;
+        if (filled > 0 || (allHeaders.length <= 2 && String(record["Sheet"] || "") !== "")) mergedRows.push(record);
+      });
+    });
+
+    // Convert mergedRows (objects) back to headers/rows arrays for applyData
+    const headers = allHeaders;
+    const rows = mergedRows.map((r) => headers.map((h) => r[h] ?? ""));
+    return { headers, rows };
+  }
+
   async function loadData({ silent = false } = {}) {
     const plan = buildPlan(state.cfg);
 
     if (plan.mode === "demo") {
+      state.sheets = [];
+      state.activeSheet = null;
+      renderSheetPicker();
       loadDemo({ silent: false });
       return;
     }
 
     if (plan.mode === "invalid") {
       state.mode = "invalid";
+      state.sheets = [];
+      state.activeSheet = null;
+      renderSheetPicker();
       updateConnection();
       toast("error", "URL tidak valid", "Tempel link Google Sheets yang benar di Pengaturan.");
       return;
@@ -925,34 +1129,74 @@
 
     setLoading(true);
     try {
-      const text = await fetchText(plan.readUrl);
-
       let headers;
       let rows;
 
       if (plan.mode === "script") {
+        const text = await fetchText(plan.readUrl);
         const data = JSON.parse(text);
         if (!data || data.ok === false) throw new Error(data && data.error ? data.error : "Respons tidak valid");
         headers = Array.isArray(data.headers) ? data.headers : [];
         rows = Array.isArray(data.rows) ? data.rows : [];
+        state.sheets = [];
+        state.activeSheet = null;
       } else {
-        const table = parseCSV(text);
-        if (!table.length) throw new Error("Sheet kosong");
+        // Discover available sheets (for multi-sheet view)
+        const sheetSource = String(state.cfg.sheet || "");
+        if (!state.sheets.length || state._sheetsFor !== sheetSource) {
+          state.sheets = await discoverSheets(state.cfg);
+          state._sheetsFor = sheetSource;
+          // reset selection when source changes
+          state.activeSheet = null;
+        }
+        state.activeSheet = normalizeSheetSelection(state.sheets, state.cfg, state.activeSheet);
+        renderSheetPicker();
 
-        const headerIndex = detectHeaderRow(table);
-        const width = Math.max(...table.map((line) => line.length));
-        headers = Array.from({ length: width }, (_, i) =>
-          String(table[headerIndex][i] ?? "").trim()
-        );
-
-        rows = table.slice(headerIndex + 1);
+        if (state.activeSheet === "__all__" && state.sheets.length > 1) {
+          const tables = [];
+          // Fetch sheets sequentially in small batches to avoid hammering
+          const sheetList = state.sheets.slice();
+          const batchSize = 4;
+          for (let i = 0; i < sheetList.length; i += batchSize) {
+            const batch = sheetList.slice(i, i + batchSize);
+            const results = await Promise.all(batch.map(async (sh) => {
+              try {
+                const url = csvUrlForSheet(plan, state.cfg, sh.gid);
+                const text = await fetchText(url);
+                const parsed = parseSheetCsv(text);
+                return { name: sh.name, headers: parsed.headers, rows: parsed.rows };
+              } catch (e) {
+                console.warn("[SheetFlow] gagal memuat sheet:", sh.name, e);
+                return { name: sh.name, headers: [], rows: [] };
+              }
+            }));
+            tables.push(...results);
+          }
+          const merged = mergeSheetTables(tables);
+          headers = merged.headers;
+          rows = merged.rows;
+          if (!headers.length) throw new Error("Sheet kosong");
+        } else {
+          const selected = state.sheets.find((s) => s.gid === state.activeSheet);
+          const url = selected ? csvUrlForSheet(plan, state.cfg, selected.gid) : plan.readUrl;
+          const text = await fetchText(url);
+          const parsed = parseSheetCsv(text);
+          if (!parsed.headers.length) throw new Error("Sheet kosong");
+          headers = parsed.headers;
+          rows = parsed.rows;
+        }
       }
 
       state.mode = plan.mode;
       state.lastSync = Date.now();
       applyData(headers, rows);
 
-      if (!silent) toast("success", "Data tersinkron", `${compactNumber(state.rows.length)} baris dimuat dari Google Sheets.`);
+      if (!silent) {
+        const sheetLabel = state.activeSheet === "__all__" && state.sheets.length > 1
+          ? ` dari ${state.sheets.length} sheet`
+          : (state.sheets.find((s) => s.gid === state.activeSheet) ? ` (${state.sheets.find((s) => s.gid === state.activeSheet).name})` : "");
+        toast("success", "Data tersinkron", `${compactNumber(state.rows.length)} baris dimuat${sheetLabel}.`);
+      }
     } catch (error) {
       console.error("[SheetFlow] gagal memuat:", error);
       state.mode = "error";
@@ -1731,6 +1975,15 @@
         state.page = 1;
         renderTable();
       }, 140);
+    });
+
+    /* sheet picker */
+    $("#sheetSelect")?.addEventListener("change", (event) => {
+      state.activeSheet = event.target.value;
+      state.query = "";
+      const search = $("#searchInput");
+      if (search) search.value = "";
+      loadData({ silent: false });
     });
 
     /* row detail */

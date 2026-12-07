@@ -935,6 +935,36 @@ code {
 .search input:focus { width: 190px; }
 .search input::placeholder { color: var(--muted); }
 
+.sheet-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  max-width: 100%;
+}
+.sheet-pick:focus-within {
+  border-color: #b9adff;
+  box-shadow: 0 0 0 4px rgba(109, 94, 252, 0.1);
+}
+.sheet-pick svg { width: 16px; height: 16px; color: var(--muted); flex: 0 0 auto; }
+.sheet-pick select {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 0.84rem;
+  color: var(--text);
+  min-width: 140px;
+  max-width: 260px;
+  width: 100%;
+  cursor: pointer;
+}
+.sheet-pick select option { color: #111; }
+
 .table-wrap {
   position: relative;
   overflow-x: auto;
